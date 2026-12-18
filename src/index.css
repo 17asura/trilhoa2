@@ -1,0 +1,180 @@
+@import "tailwindcss";
+
+:root {
+  --forest-canopy: #1f3b16;
+  --moss-trail: #5b8e2d;
+  --moss-light: #7cb342;
+  --sunlit-parchment: #f6f0d8;
+  --parchment-deep: #eadfb9;
+  --bark-ink: #3b2313;
+  --bark-warm: #6e421b;
+  --toadstool-crimson: #c9332b;
+  --sunbeam-amber: #e5a024;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100dvh;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  font-family: 'Nunito', system-ui, -apple-system, sans-serif;
+  color: var(--bark-ink);
+  background-color: var(--forest-canopy);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: 'Fraunces', Georgia, serif;
+}
+
+.storybook-card {
+  background: linear-gradient(180deg, #faf5e4 0%, var(--sunlit-parchment) 100%);
+  border: 3px solid var(--bark-ink);
+  border-radius: 22px;
+  box-shadow:
+    0 14px 34px rgba(17, 29, 13, 0.36),
+    inset 0 2px 0 rgba(255, 255, 255, 0.75);
+}
+
+.wood-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 2.5px solid var(--bark-ink);
+  border-radius: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 140ms var(--ease-out), background-color 160ms ease, box-shadow 160ms ease;
+  box-shadow: 0 4px 0 var(--bark-ink);
+}
+
+.wood-btn:active:not(:disabled) {
+  transform: translateY(2px) scale(0.97);
+  box-shadow: 0 2px 0 var(--bark-ink);
+}
+
+.wood-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.wood-btn-primary {
+  background-color: #5b8e2d;
+  color: #fffdf5;
+}
+
+.wood-btn-amber {
+  background-color: #e5a024;
+  color: #3b2313;
+}
+
+.wood-btn-crimson {
+  background-color: #c9332b;
+  color: #fffdf5;
+}
+
+.wood-btn-cream {
+  background-color: #f6f0d8;
+  color: #3b2313;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .wood-btn-primary:hover:not(:disabled) {
+    background-color: #4f7e26;
+  }
+  .wood-btn-amber:hover:not(:disabled) {
+    background-color: #d69119;
+  }
+  .wood-btn-crimson:hover:not(:disabled) {
+    background-color: #b42a23;
+  }
+  .wood-btn-cream:hover:not(:disabled) {
+    background-color: #ede4c3;
+  }
+  .level-card:hover:not(:disabled) {
+    transform: translateY(-2px);
+  }
+}
+
+.modal-enter {
+  animation: modalFadeIn 220ms var(--ease-out) forwards;
+}
+
+@keyframes modalFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes butterflyFloat {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate(12px, -10px) rotate(5deg);
+  }
+}
+
+.butterfly-float {
+  animation: butterflyFloat 5.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-enter {
+    animation: fadeOnly 180ms ease forwards;
+  }
+  .butterfly-float {
+    animation: none;
+  }
+  .wood-btn {
+    transition: background-color 140ms ease;
+  }
+  .wood-btn:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@keyframes fadeOnly {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Custom subtle scrollbars inside parchment modals */
+.forest-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.forest-scroll::-webkit-scrollbar-track {
+  background: rgba(59, 35, 19, 0.08);
+  border-radius: 99px;
+}
+.forest-scroll::-webkit-scrollbar-thumb {
+  background: rgba(59, 35, 19, 0.28);
+  border-radius: 99px;
+}
