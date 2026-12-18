@@ -9,7 +9,7 @@ import WebSocket from 'ws';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-test('all 20 levels and all 200 problems/bosses are present without duplicates', async () => {
+test('all 20 levels and all 300 coherent 4-option questions exist and randomize across runs', async () => {
   const result = await esbuild.build({
     entryPoints: [path.join(ROOT, 'src', 'data', 'levels.ts')],
     bundle: true,
@@ -19,7 +19,7 @@ test('all 20 levels and all 200 problems/bosses are present without duplicates',
   });
   const code = result.outputFiles[0].text;
   const modUrl = `data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`;
-  const { LEVELS } = await import(modUrl);
+  const { LEVELS, drawLevelQuestions, generateLevelObstacles } = await import(modUrl);
 
   assert.equal(LEVELS.length, 20, 'Must contain exactly 20 thematic levels');
 
@@ -30,35 +30,51 @@ test('all 20 levels and all 200 problems/bosses are present without duplicates',
     assert.ok(lvl.title.length > 3);
     assert.ok(lvl.biomeName.length > 3);
     assert.ok(lvl.mainBossName.length > 3);
-    assert.equal(lvl.pathEncounters.length, 5, `Level ${lvl.id} must have 5 path encounters`);
-    assert.equal(lvl.bossFlashRounds.length, 5, `Level ${lvl.id} must have 5 boss flash rounds`);
+    assert.equal(lvl.questionPool.length, 15, `Level ${lvl.id} must have 15 questions in pool`);
 
-    for (const enc of lvl.pathEncounters) {
-      assert.ok(!seenIds.has(enc.id), `Duplicate problem id ${enc.id}`);
-      seenIds.add(enc.id);
-      assert.equal(enc.options.length, 3);
-      assert.ok(enc.bossName.length > 2);
-      assert.ok(enc.environment.length > 2);
+    for (const q of lvl.questionPool) {
+      assert.ok(!seenIds.has(q.id), `Duplicate question id ${q.id}`);
+      seenIds.add(q.id);
+      assert.equal(q.options.length, 4, `Question ${q.id} must have 4 options`);
+      for (const opt of q.options) {
+        assert.ok(opt.trim().length > 2, `Question ${q.id} has empty option`);
+      }
+      assert.ok(q.prompt.length > 8);
+      assert.ok(q.bossName.length > 2);
+      assert.ok(q.environment.length > 2);
+      assert.ok(q.discussionTip.length > 5);
     }
 
-    for (const flash of lvl.bossFlashRounds) {
-      assert.ok(!seenIds.has(flash.id), `Duplicate problem id ${flash.id}`);
-      seenIds.add(flash.id);
-      assert.equal(flash.options.length, 3);
-      const healthyCount = flash.options.filter((o) => o.isHealthy).length;
-      const trapCount = flash.options.filter((o) => !o.isHealthy).length;
-      assert.ok(healthyCount >= 1, `Flash round ${flash.id} needs >= 1 healthy option`);
-      assert.ok(trapCount >= 1, `Flash round ${flash.id} needs >= 1 trap option`);
+    // Verify randomization prioritizes unseen questions on subsequent runs
+    const run1 = drawLevelQuestions(lvl, []);
+    assert.equal(run1.pathQuestions.length, 5);
+    assert.equal(run1.bossQuestions.length, 8);
+    assert.equal(run1.usedIds.length, 10);
+
+    const run2 = drawLevelQuestions(lvl, run1.usedIds);
+    const unseenIds = lvl.questionPool.filter((q) => !run1.usedIds.includes(q.id)).map((q) => q.id);
+    const run2PathIds = run2.pathQuestions.map((q) => q.id);
+    assert.deepEqual(
+      new Set(run2PathIds),
+      new Set(unseenIds),
+      `Second run of level ${lvl.id} should prioritize the 5 unseen questions first`
+    );
+
+    const obstacles = generateLevelObstacles(lvl);
+    assert.equal(obstacles.length, 3);
+    for (const obs of obstacles) {
+      assert.ok(['points', 'heart', 'shield', 'power'].includes(obs.bonusType));
+      assert.equal(obs.maxHp, 3);
     }
   }
 
-  assert.equal(seenIds.size, 200, 'All 200 problems must be uniquely covered');
-  for (let id = 1; id <= 200; id++) {
-    assert.ok(seenIds.has(id), `Missing problem id ${id}`);
+  assert.equal(seenIds.size, 300, 'All 300 themed questions must be uniquely covered');
+  for (let id = 1; id <= 300; id++) {
+    assert.ok(seenIds.has(id), `Missing question id ${id}`);
   }
 });
 
-test('auth store register, login, guest, and progress persistence work cleanly', async () => {
+test('auth store register, login, guest, and cosmetic/shop progress persistence work cleanly', async () => {
   const store = await import('../server/store.js');
   const uname = `testpair_${Date.now()}`;
   const reg = store.registerUser({
@@ -69,6 +85,7 @@ test('auth store register, login, guest, and progress persistence work cleanly',
   assert.ok(reg.token);
   assert.equal(reg.user.username, uname);
   assert.equal(reg.user.progress.unlockedLevel, 1);
+  assert.equal(reg.user.progress.coins, 200);
 
   const badLogin = store.loginUser({ username: uname, password: 'wrong' });
   assert.ok(badLogin.error);
@@ -86,6 +103,16 @@ test('auth store register, login, guest, and progress persistence work cleanly',
     completedLevels: [1, 2],
     bestScores: { '1': 920 },
     totalSyncPoints: 920,
+    coins: 700,
+    unlockedCosmetics: ['none', 'classic', 'mushroom_hat'],
+    equippedCosmetics: {
+      boyHat: 'mushroom_hat',
+      girlHat: 'mushroom_hat',
+      boyOutfit: 'classic',
+      girlOutfit: 'classic',
+      companion: 'none',
+      trail: 'classic',
+    },
   });
   assert.equal(saved.user.progress.protagonistP1, 'girl');
   assert.equal(saved.user.progress.boyName, 'João');
@@ -94,6 +121,9 @@ test('auth store register, login, guest, and progress persistence work cleanly',
   assert.equal(saved.user.progress.unlockedLevel, 3);
   assert.deepEqual(saved.user.progress.completedLevels, [1, 2]);
   assert.equal(saved.user.progress.bestScores['1'], 920);
+  assert.equal(saved.user.progress.coins, 700);
+  assert.ok(saved.user.progress.unlockedCosmetics.includes('mushroom_hat'));
+  assert.equal(saved.user.progress.equippedCosmetics.boyHat, 'mushroom_hat');
 
   const dbPath = path.join(ROOT, 'data', 'db.json');
   const db = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
@@ -139,7 +169,6 @@ test('server API health, auth, and WebSocket room relay work end-to-end', async 
     assert.ok(guestJson.token);
     assert.equal(guestJson.user.isGuest, true);
 
-    // WebSocket room creation & peer relay test
     const ws1 = new WebSocket(wsUrl);
     const ws2 = new WebSocket(wsUrl);
     await Promise.all([
@@ -172,14 +201,14 @@ test('server API health, auth, and WebSocket room relay work end-to-end', async 
         if (msg.type === 'game_event') resolve(msg);
       });
     });
-    ws1.send(JSON.stringify({ type: 'game_event', event: 'path_approve' }));
+    ws1.send(JSON.stringify({ type: 'game_event', event: 'path_choose', optionIndex: 2 }));
     const ev = await relayed;
-    assert.equal(ev.event, 'path_approve');
+    assert.equal(ev.event, 'path_choose');
+    assert.equal(ev.optionIndex, 2);
 
     ws1.close();
     ws2.close();
 
-    // Clean up guest from db.json
     const dbPath = path.join(ROOT, 'data', 'db.json');
     const db = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
     delete db.users[guestJson.user.username];

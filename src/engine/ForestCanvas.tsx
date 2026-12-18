@@ -1,6 +1,18 @@
 import React, { useEffect, useRef } from 'react';
-import { CoOpMode, LevelDefinition, ProtagonistId } from '../types/game';
-import { drawTopDownBoss, drawTopDownProtagonist } from './sprites';
+import {
+  CoOpMode,
+  EquippedCosmetics,
+  LevelDefinition,
+  ProtagonistId,
+  ThemeQuestion,
+  TrailObstacle,
+} from '../types/game';
+import {
+  drawTopDownBoss,
+  drawTopDownCompanion,
+  drawTopDownProtagonist,
+  drawTrailObstacle,
+} from './sprites';
 
 export interface PlayerPos {
   x: number;
@@ -12,29 +24,38 @@ export interface PlayerPos {
 
 export interface CanvasVisualPulse {
   id: number;
-  kind: 'approve' | 'boss_hit' | 'player_hurt';
+  kind: 'approve' | 'boss_hit' | 'player_hurt' | 'obstacle_hit';
+  x?: number;
+  y?: number;
 }
 
 interface ForestCanvasProps {
   level: LevelDefinition;
+  pathQuestions: ThemeQuestion[];
+  obstacles: TrailObstacle[];
+  obstacleHpMap: Record<string, number>;
+  defeatedObstacleIds: string[];
+  equippedCosmetics: EquippedCosmetics;
   protagonistP1: ProtagonistId;
   boyName: string;
   girlName: string;
   coopMode: CoOpMode;
   onlineSlot: 'p1' | 'p2' | null;
-  clearedCheckpoints: number[]; // indices 0..4
+  clearedCheckpoints: number[];
   bossDefeated: boolean;
   bossHpRatio: number;
   encounterActive: boolean;
   inBossFight: boolean;
   activeResponderSlot: 'p1' | 'p2' | null;
-  activePhase: 'answer' | 'analyze' | null;
+  activePhase: 'choose' | 'guess' | null;
   visualPulse: CanvasVisualPulse | null;
   autoAdvancePressed: boolean;
   remoteP2Pos?: { x: number; y: number; facingAngle: number; isMoving: boolean } | null;
   onLocalMoveBroadcast?: (pos: { x: number; y: number; facingAngle: number; isMoving: boolean }) => void;
   onReachCheckpoint: (idx: number) => void;
   onReachBoss: () => void;
+  onAttackObstacle: (obstacleId: string) => void;
+  onNearObstacleChange: (obs: TrailObstacle | null) => void;
   resetToken: number;
 }
 
@@ -60,11 +81,9 @@ export function getTrailCenterX(y: number): number {
 
 export function getTrailHalfWidth(y: number): number {
   if (y < 360) {
-    // Wide Boss Arena clearing
     const t = Math.max(0, Math.min(1, (360 - y) / 140));
     return 155 + t * 145;
   }
-  // Gentle widening at checkpoint clearings
   let extra = 0;
   for (const cy of CHECKPOINT_YS) {
     const d = Math.abs(y - cy);
@@ -120,12 +139,10 @@ function generateProps(levelId: number): SceneryProp[] {
     const cx = getTrailCenterX(y);
     const hw = getTrailHalfWidth(y);
 
-    // Left and right forest banks
     for (const side of [-1, 1]) {
       const bankInner = cx + side * (hw + 32);
       const bankOuter = side === -1 ? 45 : WORLD_W - 45;
 
-      // Dense canopy trees along the edges
       if (rand() > 0.15) {
         const tx = bankInner + side * (28 + rand() * 140);
         const clampedX = Math.max(36, Math.min(WORLD_W - 36, tx));
@@ -138,7 +155,6 @@ function generateProps(levelId: number): SceneryProp[] {
         });
       }
 
-      // Outer deep forest trees
       if (rand() > 0.35) {
         props.push({
           kind: 'tree',
@@ -149,7 +165,6 @@ function generateProps(levelId: number): SceneryProp[] {
         });
       }
 
-      // Bushes along path border
       if (rand() > 0.3) {
         props.push({
           kind: 'bush',
@@ -160,7 +175,6 @@ function generateProps(levelId: number): SceneryProp[] {
         });
       }
 
-      // Toadstool mushrooms matching reference forest art!
       if (rand() > 0.62) {
         props.push({
           kind: 'mushroom',
@@ -171,7 +185,6 @@ function generateProps(levelId: number): SceneryProp[] {
         });
       }
 
-      // Mossy rocks
       if (rand() > 0.72) {
         props.push({
           kind: 'rock',
@@ -182,18 +195,16 @@ function generateProps(levelId: number): SceneryProp[] {
         });
       }
 
-      // Hanging vines reaching gently over trail margins
       if (rand() > 0.82) {
         props.push({
           kind: 'vine',
           x: cx + side * (hw + 18),
           y: y,
-          scale: side, // store side in scale
+          scale: side,
           variant: Math.floor(rand() * 3),
         });
       }
 
-      // Vivid wildflowers along the trail edges
       if (rand() > 0.5) {
         props.push({
           kind: 'flower',
@@ -206,10 +217,9 @@ function generateProps(levelId: number): SceneryProp[] {
     }
   }
 
-  // Semicircular canopy arch framing the top of the Boss Clearing
   const bossCx = getTrailCenterX(BOSS_Y);
   for (let i = 0; i <= 14; i++) {
-    const angle = Math.PI + (i / 14) * Math.PI; // -180 deg to 0 deg (top arch)
+    const angle = Math.PI + (i / 14) * Math.PI;
     const r = 305 + (rand() - 0.5) * 45;
     const tx = bossCx + Math.cos(angle) * r;
     const ty = BOSS_Y + 40 + Math.sin(angle) * (r * 0.72);
@@ -236,6 +246,11 @@ function generateProps(levelId: number): SceneryProp[] {
 
 export const ForestCanvas: React.FC<ForestCanvasProps> = ({
   level,
+  pathQuestions,
+  obstacles,
+  obstacleHpMap,
+  defeatedObstacleIds,
+  equippedCosmetics,
   protagonistP1,
   boyName,
   girlName,
@@ -254,6 +269,8 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
   onLocalMoveBroadcast,
   onReachCheckpoint,
   onReachBoss,
+  onAttackObstacle,
+  onNearObstacleChange,
   resetToken,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -263,6 +280,8 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
   const pointerDraggingRef = useRef<boolean>(false);
   const particlesRef = useRef<Particle[]>([]);
   const butterfliesRef = useRef<Butterfly[]>([]);
+  const lastNearObsIdRef = useRef<string | null>(null);
+  const trailEmitTimerRef = useRef<number>(0);
 
   const p1Ref = useRef<PlayerPos>({
     x: getTrailCenterX(START_Y) - 48,
@@ -284,9 +303,13 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
   const beamTimerRef = useRef<number>(0);
   const lastBroadcastRef = useRef<number>(0);
 
-  // Latest props ref to avoid restarting animation loop
   const latestRef = useRef({
     level,
+    pathQuestions,
+    obstacles,
+    obstacleHpMap,
+    defeatedObstacleIds,
+    equippedCosmetics,
     protagonistP1,
     boyName,
     girlName,
@@ -304,9 +327,16 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
     onLocalMoveBroadcast,
     onReachCheckpoint,
     onReachBoss,
+    onAttackObstacle,
+    onNearObstacleChange,
   });
   latestRef.current = {
     level,
+    pathQuestions,
+    obstacles,
+    obstacleHpMap,
+    defeatedObstacleIds,
+    equippedCosmetics,
     protagonistP1,
     boyName,
     girlName,
@@ -324,9 +354,10 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
     onLocalMoveBroadcast,
     onReachCheckpoint,
     onReachBoss,
+    onAttackObstacle,
+    onNearObstacleChange,
   };
 
-  // Regenerate forest props when level changes
   useEffect(() => {
     propsRef.current = generateProps(level.id);
     const colors = ['#FF4D9D', '#FF8A1D', '#FFE629', '#38BDF8'];
@@ -341,7 +372,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
     }));
   }, [level.id, level.palette.accent]);
 
-  // Reset positions when starting or resetting a level
   useEffect(() => {
     const cx = getTrailCenterX(START_Y);
     p1Ref.current = {
@@ -361,9 +391,9 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
     camYRef.current = START_Y - 220;
     pointerTargetRef.current = null;
     particlesRef.current = [];
+    lastNearObsIdRef.current = null;
   }, [level.id, resetToken]);
 
-  // Position players gracefully in Boss Arena when entering boss fight
   useEffect(() => {
     if (inBossFight) {
       const cx = getTrailCenterX(BOSS_Y + 125);
@@ -377,7 +407,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
     }
   }, [inBossFight]);
 
-  // Trigger visual pulses (sparkles, sync beam, screen shake)
   useEffect(() => {
     if (!visualPulse) return;
     if (visualPulse.kind === 'approve') {
@@ -394,6 +423,24 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
           life: 0,
           maxLife: 0.7 + Math.random() * 0.4,
           color: i % 2 === 0 ? '#FACC15' : '#86EFAC',
+          size: 3.5 + Math.random() * 3,
+        });
+      }
+    } else if (visualPulse.kind === 'obstacle_hit') {
+      const ox = visualPulse.x ?? (p1Ref.current.x + p2Ref.current.x) / 2;
+      const oy = visualPulse.y ?? (p1Ref.current.y + p2Ref.current.y) / 2 - 30;
+      shakeRef.current = 4;
+      for (let i = 0; i < 18; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 55 + Math.random() * 110;
+        particlesRef.current.push({
+          x: ox,
+          y: oy,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 0,
+          maxLife: 0.55 + Math.random() * 0.3,
+          color: i % 2 === 0 ? '#FFE033' : '#FB923C',
           size: 3.5 + Math.random() * 3,
         });
       }
@@ -437,7 +484,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
     }
   }, [visualPulse]);
 
-  // Keyboard listeners
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -448,6 +494,14 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
         !latestRef.current.encounterActive
       ) {
         e.preventDefault();
+      }
+      // Keyboard shortcut E or Enter to attack nearby obstacle
+      if (
+        (e.code === 'KeyE' || e.code === 'Enter') &&
+        !latestRef.current.encounterActive &&
+        lastNearObsIdRef.current
+      ) {
+        latestRef.current.onAttackObstacle(lastNearObsIdRef.current);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -461,7 +515,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
     };
   }, []);
 
-  // Main 60fps render & physics loop
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
@@ -484,12 +537,10 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
       if (bossHurtFlashRef.current > 0) bossHurtFlashRef.current = Math.max(0, bossHurtFlashRef.current - dt);
       if (beamTimerRef.current > 0) beamTimerRef.current = Math.max(0, beamTimerRef.current - dt);
 
-      // Next uncleared checkpoint index
       const nextCheckpointIdx = [0, 1, 2, 3, 4].find((idx) => !state.clearedCheckpoints.includes(idx));
       const barrierY =
         nextCheckpointIdx !== undefined ? CHECKPOINT_YS[nextCheckpointIdx] + 22 : BOSS_Y + 85;
 
-      // Update player positions if no modal encounter is blocking movement
       const speed = 215;
       const keys = keysRef.current;
       const p1 = p1Ref.current;
@@ -511,7 +562,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
           if (keys['ArrowUp']) dy2 -= 1;
           if (keys['ArrowDown']) dy2 += 1;
 
-          // Shared forward walk with Space or HUD button or click-target
           if (keys['Space'] || state.autoAdvancePressed) {
             const targetY = Math.max(barrierY - 12, Math.min(p1.y, p2.y) - 65);
             const tCx = getTrailCenterX(targetY);
@@ -576,7 +626,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
           clampToTrail(p1, barrierY - 10);
           clampToTrail(p2, barrierY - 10);
         } else {
-          // Online mode: local player moves their own slot with WASD OR Arrows OR click!
           const mySlot = state.onlineSlot || 'p1';
           const myPlayer = mySlot === 'p1' ? p1 : p2;
           const peerPlayer = mySlot === 'p1' ? p2 : p1;
@@ -632,7 +681,24 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
           }
         }
 
-        // Check if both players reached the active checkpoint gate or Boss gate
+        // Check nearby obstacle proximity
+        let foundNear: TrailObstacle | null = null;
+        for (const obs of state.obstacles) {
+          if (state.defeatedObstacleIds.includes(obs.id)) continue;
+          const ox = getTrailCenterX(obs.y) + obs.laneOffset;
+          const d1 = Math.hypot(p1.x - ox, p1.y - obs.y);
+          const d2 = Math.hypot(p2.x - ox, p2.y - obs.y);
+          if (Math.min(d1, d2) < 96) {
+            foundNear = obs;
+            break;
+          }
+        }
+        const nextNearId = foundNear ? foundNear.id : null;
+        if (nextNearId !== lastNearObsIdRef.current) {
+          lastNearObsIdRef.current = nextNearId;
+          state.onNearObstacleChange(foundNear);
+        }
+
         if (triggerCooldown <= 0) {
           if (nextCheckpointIdx !== undefined) {
             const cy = CHECKPOINT_YS[nextCheckpointIdx];
@@ -656,7 +722,35 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
         p2.walkPhase += dt * 1.5;
       }
 
-      // Update butterflies
+      // Cosmetic Trail FX particles when moving
+      const trailFx = state.equippedCosmetics.trail;
+      if (trailFx !== 'classic' && (p1.isMoving || p2.isMoving)) {
+        trailEmitTimerRef.current += dt;
+        if (trailEmitTimerRef.current >= 0.08) {
+          trailEmitTimerRef.current = 0;
+          for (const p of [p1, p2]) {
+            if (!p.isMoving) continue;
+            particlesRef.current.push({
+              x: p.x + (Math.random() - 0.5) * 14,
+              y: p.y + 12,
+              vx: (Math.random() - 0.5) * 18,
+              vy: 14 + Math.random() * 14,
+              life: 0,
+              maxLife: 0.65,
+              color:
+                trailFx === 'petal_trail'
+                  ? Math.random() > 0.5
+                    ? '#FF5EA8'
+                    : '#FFE033'
+                  : Math.random() > 0.5
+                  ? '#FACC15'
+                  : '#FFFFFF',
+              size: trailFx === 'petal_trail' ? 3.8 : 3.2,
+            });
+          }
+        }
+      }
+
       for (const b of butterfliesRef.current) {
         b.phase += dt * 7;
         b.x += b.vx * dt + Math.sin(b.phase * 0.25) * 14 * dt;
@@ -665,7 +759,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
         if (b.y < 80 || b.y > WORLD_H - 80) b.vy *= -1;
       }
 
-      // Update particles
       particlesRef.current = particlesRef.current.filter((pt) => {
         pt.life += dt;
         pt.x += pt.vx * dt;
@@ -675,7 +768,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
         return pt.life < pt.maxLife;
       });
 
-      // Render Canvas
       const canvas = canvasRef.current;
       if (canvas) {
         const dpr = window.devicePixelRatio || 1;
@@ -707,23 +799,18 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
           ctx.scale(dpr, dpr);
 
           const pal = state.level.palette;
-
-          // Deep outer woodland / water framing (like the blue borders in the sketch!)
           ctx.fillStyle = pal.outerBg;
           ctx.fillRect(0, 0, cssW, cssH);
 
-          // Apply world camera transform centered horizontally
           const sx = shakeRef.current > 0 ? (Math.random() - 0.5) * shakeRef.current : 0;
           const sy = shakeRef.current > 0 ? (Math.random() - 0.5) * shakeRef.current : 0;
 
           ctx.translate(offsetX + sx, -camYRef.current * scale + sy);
           ctx.scale(scale, scale);
 
-          // Visible vertical band
           const visTop = Math.max(0, camYRef.current - 140);
           const visBot = Math.min(WORLD_H, camYRef.current + viewH + 140);
 
-          // Forest floor base
           const gradFloor = ctx.createLinearGradient(0, visTop, WORLD_W, visTop);
           gradFloor.addColorStop(0, pal.outerBg);
           gradFloor.addColorStop(0.18, pal.streamColor);
@@ -733,8 +820,7 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
           ctx.fillStyle = gradFloor;
           ctx.fillRect(-viewW, visTop, WORLD_W + viewW * 2, visBot - visTop);
 
-          // Subtle stream water ripples along outer edges (homage to sketch blue sides!)
-          ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+          ctx.strokeStyle = 'rgba(255,255,255,0.12)';
           ctx.lineWidth = 2;
           const timeS = now * 0.001;
           for (let wy = Math.floor(visTop / 90) * 90; wy < visBot; wy += 90) {
@@ -748,7 +834,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.stroke();
           }
 
-          // Winding Green Forest Path (Top-Down Sketch Core!)
           const stepY = 24;
           const startY = Math.max(240, Math.floor(visTop / stepY) * stepY);
           const endY = Math.min(WORLD_H, Math.ceil(visBot / stepY) * stepY);
@@ -780,7 +865,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.restore();
           };
 
-          // Dark woodland outline around the winding trail & Boss glade
           drawGladeEllipse(10, pal.trailEdge);
           if (startY <= endY) {
             buildPathPolygon(10);
@@ -788,7 +872,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.fill();
           }
 
-          // Lush green trail & Boss glade surface
           drawGladeEllipse(0, pal.trailBg);
           if (startY <= endY) {
             buildPathPolygon(0);
@@ -796,7 +879,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.fill();
           }
 
-          // Inner lighter mossy path highlight
           drawGladeEllipse(-28, pal.trailLaneTint, 0.72);
           if (startY <= endY) {
             buildPathPolygon(-24);
@@ -806,7 +888,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.globalAlpha = 1;
           }
 
-          // Central dividing seam down the path (just like the dividing line between the two characters in the sketch!)
           ctx.beginPath();
           for (let y = Math.max(380, startY); y <= endY; y += 20) {
             const cx = getTrailCenterX(y) + Math.sin(y * 0.015) * 4;
@@ -819,7 +900,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // Boss Arena Clearing Stone Circle at top
           if (visTop < 420) {
             const bx = getTrailCenterX(BOSS_Y);
             ctx.save();
@@ -835,7 +915,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.restore();
           }
 
-          // Checkpoints / Marcos da História along the trail
           CHECKPOINT_YS.forEach((cy, idx) => {
             if (cy < visTop - 100 || cy > visBot + 100) return;
             const cx = getTrailCenterX(cy);
@@ -844,7 +923,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             const isNext = nextCheckpointIdx === idx;
 
             ctx.save();
-            // Stone ring on the path
             ctx.beginPath();
             ctx.ellipse(cx, cy, hw * 0.72, 42, 0, 0, Math.PI * 2);
             ctx.fillStyle = cleared
@@ -857,7 +935,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.strokeStyle = cleared ? '#86EFAC' : isNext ? '#FACC15' : 'rgba(255,255,255,0.28)';
             ctx.stroke();
 
-            // Magical barrier line if not cleared
             if (!cleared) {
               const shimmer = 0.55 + Math.sin(timeS * 4 + idx) * 0.25;
               ctx.beginPath();
@@ -870,7 +947,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
               ctx.globalAlpha = 1;
             }
 
-            // Pillar stones left & right of checkpoint
             for (const side of [-1, 1]) {
               ctx.fillStyle = cleared ? '#6BA84A' : '#857766';
               ctx.strokeStyle = '#3B2313';
@@ -886,11 +962,10 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
               ctx.fill();
             }
 
-            // Milestone Label
-            const encounter = state.level.pathEncounters[idx];
+            const q = state.pathQuestions[idx];
             const badgeText = cleared
               ? `✓ Marco ${idx + 1}: Superado`
-              : `Marco ${idx + 1}: ${encounter?.environment || 'Desafio'}`;
+              : `Marco ${idx + 1}: ${q?.environment || 'Desafio'}`;
             ctx.font = '700 12px "Nunito", sans-serif';
             const tw = ctx.measureText(badgeText).width + 20;
             ctx.fillStyle = cleared ? '#DCFCE7' : '#F6F0D8';
@@ -905,7 +980,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.textBaseline = 'middle';
             ctx.fillText(badgeText, cx, cy - 35.5);
 
-            // Friendly "Wait for partner" hint if only one crossed near next checkpoint
             if (isNext && !state.encounterActive) {
               const p1Ready = p1.y <= cy + 48;
               const p2Ready = p2.y <= cy + 48;
@@ -925,7 +999,7 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.restore();
           });
 
-          // Draw non-tree floor props (rocks, bushes, mushrooms)
+          // Draw non-tree props
           for (const prop of propsRef.current) {
             if (prop.y < visTop - 80 || prop.y > visBot + 80) continue;
             if (prop.kind === 'rock') {
@@ -966,7 +1040,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
               ctx.save();
               ctx.translate(prop.x, prop.y);
               ctx.scale(prop.scale, prop.scale);
-              // Vivid toadstool mushrooms matching reference forest image!
               ctx.fillStyle = '#FFF9E8';
               ctx.strokeStyle = '#3B2313';
               ctx.lineWidth = 1.6;
@@ -1010,7 +1083,18 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             }
           }
 
-          // Boss Entity in Boss Clearing
+          // Interactive Trail Obstacles with Bonuses
+          for (const obs of state.obstacles) {
+            if (state.defeatedObstacleIds.includes(obs.id)) continue;
+            if (obs.y < visTop - 80 || obs.y > visBot + 80) continue;
+            const ox = getTrailCenterX(obs.y) + obs.laneOffset;
+            const hp = state.obstacleHpMap[obs.id] ?? obs.maxHp;
+            const near =
+              Math.min(Math.hypot(p1.x - ox, p1.y - obs.y), Math.hypot(p2.x - ox, p2.y - obs.y)) < 96;
+            drawTrailObstacle(ctx, obs, hp, ox, obs.y, timeS, pal.accent, near);
+          }
+
+          // Boss Entity
           if (visTop < 460 && !state.bossDefeated) {
             const bx = getTrailCenterX(BOSS_Y);
             drawTopDownBoss(
@@ -1024,7 +1108,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
               bossHurtFlashRef.current
             );
 
-            // Boss nameplate
             ctx.save();
             ctx.font = '800 13px "Fraunces", Georgia, serif';
             const bText = state.level.mainBossName;
@@ -1043,7 +1126,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.restore();
           }
 
-          // Gentle golden heart-tether line between the two characters when close
           const pairDist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
           if (pairDist < 260) {
             ctx.save();
@@ -1057,7 +1139,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.restore();
           }
 
-          // Sync attack beam during Boss Flash Hit
           if (beamTimerRef.current > 0) {
             const bx = getTrailCenterX(BOSS_Y);
             ctx.save();
@@ -1076,7 +1157,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.restore();
           }
 
-          // Draw Protagonists (sorted by Y for proper top-down overlap!)
           const p1Who = state.protagonistP1;
           const p2Who: ProtagonistId = p1Who === 'boy' ? 'girl' : 'boy';
           const p1Name = p1Who === 'boy' ? state.boyName : state.girlName;
@@ -1084,10 +1164,10 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
 
           const getRoleBadge = (slot: 'p1' | 'p2') => {
             if (!state.encounterActive || !state.activeResponderSlot || !state.activePhase) return null;
-            if (state.activePhase === 'answer') {
-              return state.activeResponderSlot === slot ? 'RESPONDE' : 'AGUARDA';
+            if (state.activePhase === 'choose') {
+              return state.activeResponderSlot === slot ? 'ESCOLHE' : null;
             }
-            return state.activeResponderSlot === slot ? 'RESPONDEU' : 'ANALISA';
+            return state.activeResponderSlot === slot ? null : 'ADIVINHA';
           };
 
           const drawOrder =
@@ -1101,6 +1181,11 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
                   { pos: p1, who: p1Who, label: p1Name, slot: 'p1' as const },
                 ];
 
+          // Equipped Companion orbiting smoothly near the center between the duo
+          const compX = (p1.x + p2.x) / 2 + Math.cos(timeS * 1.4) * 18;
+          const compY = Math.max(p1.y, p2.y) + 28;
+          drawTopDownCompanion(ctx, state.equippedCosmetics.companion, compX, compY, timeS);
+
           for (const item of drawOrder) {
             const badge = getRoleBadge(item.slot);
             drawTopDownProtagonist({
@@ -1112,12 +1197,19 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
               isMoving: item.pos.isMoving,
               facingAngle: item.pos.facingAngle,
               label: item.label,
-              isActiveTurn: badge === 'RESPONDE' || badge === 'ANALISA',
-              roleBadge: badge === 'RESPONDE' || badge === 'ANALISA' ? badge : null,
+              hatId:
+                item.who === 'boy'
+                  ? state.equippedCosmetics.boyHat
+                  : state.equippedCosmetics.girlHat,
+              outfitId:
+                item.who === 'boy'
+                  ? state.equippedCosmetics.boyOutfit
+                  : state.equippedCosmetics.girlOutfit,
+              isActiveTurn: Boolean(badge),
+              roleBadge: badge,
             });
           }
 
-          // Top-down Forest Canopy Trees & Hanging Vines (drawn over edges for rich depth!)
           for (const prop of propsRef.current) {
             if (prop.y < visTop - 120 || prop.y > visBot + 120) continue;
             if (prop.kind === 'tree') {
@@ -1125,13 +1217,11 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
               ctx.translate(prop.x, prop.y);
               ctx.scale(prop.scale, prop.scale);
 
-              // Canopy ground shadow
               ctx.beginPath();
               ctx.arc(8, 12, 34, 0, Math.PI * 2);
               ctx.fillStyle = 'rgba(15, 28, 12, 0.32)';
               ctx.fill();
 
-              // Trunk peek at base
               ctx.fillStyle = pal.trunkColor;
               ctx.strokeStyle = '#3B2313';
               ctx.lineWidth = 2.5;
@@ -1140,7 +1230,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
               ctx.fill();
               ctx.stroke();
 
-              // Layered curly top-down canopy circles (inspired by forest illustration!)
               ctx.fillStyle = pal.canopyDark;
               ctx.beginPath();
               ctx.arc(-14, -4, 24, 0, Math.PI * 2);
@@ -1157,14 +1246,12 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
               ctx.arc(0, 2, 16, 0, Math.PI * 2);
               ctx.fill();
 
-              // Curly sunlit crown highlight
               ctx.fillStyle = pal.canopyLight;
               ctx.beginPath();
               ctx.arc(-4, -12, 11, 0, Math.PI * 2);
               ctx.arc(7, -9, 9, 0, Math.PI * 2);
               ctx.fill();
 
-              // Spirals matching illustration style
               ctx.strokeStyle = pal.canopyDark;
               ctx.lineWidth = 1.6;
               ctx.beginPath();
@@ -1187,7 +1274,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             }
           }
 
-          // Butterflies fluttering gracefully above canopy & trail
           for (const b of butterfliesRef.current) {
             if (b.y < visTop - 40 || b.y > visBot + 40) continue;
             const wing = 3 + Math.abs(Math.sin(b.phase)) * 5.5;
@@ -1204,7 +1290,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.restore();
           }
 
-          // Particles
           for (const pt of particlesRef.current) {
             const alpha = Math.max(0, 1 - pt.life / pt.maxLife);
             ctx.save();
@@ -1216,7 +1301,6 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
             ctx.restore();
           }
 
-          // Gentle warm sunbeam sparkles instead of dimming mist veil
           for (let sy = Math.floor(visTop / 240) * 240; sy < visBot; sy += 240) {
             const sx = getTrailCenterX(sy);
             const sunGrad = ctx.createRadialGradient(sx, sy, 10, sx, sy, 180);
@@ -1239,28 +1323,53 @@ export const ForestCanvas: React.FC<ForestCanvasProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  const updatePointerTarget = (clientX: number, clientY: number) => {
+  const toWorldPoint = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const { scale, offsetX } = getCanvasViewport(
+      rect.width,
+      rect.height,
+      latestRef.current.inBossFight
+    );
+    return {
+      x: (clientX - rect.left - offsetX) / scale,
+      y: (clientY - rect.top) / scale + camYRef.current,
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const state = latestRef.current;
     if (state.encounterActive || state.inBossFight) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const { scale, offsetX } = getCanvasViewport(rect.width, rect.height, state.inBossFight);
-    const clickX = (clientX - rect.left - offsetX) / scale;
-    const clickY = (clientY - rect.top) / scale + camYRef.current;
-    pointerTargetRef.current = { x: clickX, y: clickY };
+    const pt = toWorldPoint(e.clientX, e.clientY);
+    if (!pt) return;
+
+    // Check if player tapped directly on a nearby obstacle to attack it!
+    for (const obs of state.obstacles) {
+      if (state.defeatedObstacleIds.includes(obs.id)) continue;
+      const ox = getTrailCenterX(obs.y) + obs.laneOffset;
+      if (Math.hypot(pt.x - ox, pt.y - obs.y) < 46) {
+        const d1 = Math.hypot(p1Ref.current.x - ox, p1Ref.current.y - obs.y);
+        const d2 = Math.hypot(p2Ref.current.x - ox, p2Ref.current.y - obs.y);
+        if (Math.min(d1, d2) < 120) {
+          state.onAttackObstacle(obs.id);
+          return;
+        }
+      }
+    }
+
+    pointerDraggingRef.current = true;
+    pointerTargetRef.current = pt;
   };
 
   return (
     <canvas
       ref={canvasRef}
-      onPointerDown={(e) => {
-        pointerDraggingRef.current = true;
-        updatePointerTarget(e.clientX, e.clientY);
-      }}
+      onPointerDown={handlePointerDown}
       onPointerMove={(e) => {
         if (!pointerDraggingRef.current) return;
-        updatePointerTarget(e.clientX, e.clientY);
+        const pt = toWorldPoint(e.clientX, e.clientY);
+        if (pt) pointerTargetRef.current = pt;
       }}
       onPointerUp={() => {
         pointerDraggingRef.current = false;

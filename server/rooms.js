@@ -83,6 +83,7 @@ export function attachRoomServer(httpServer) {
             boyName: msg.setup?.boyName || 'Lucas',
             girlName: msg.setup?.girlName || 'Clara',
             levelId: msg.setup?.levelId || 1,
+            equippedCosmetics: msg.setup?.equippedCosmetics || undefined,
           },
         };
         rooms.set(code, room);

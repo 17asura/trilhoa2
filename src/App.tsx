@@ -2,25 +2,36 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   Check,
-  Copy,
+  Coins,
   Globe,
   Heart,
   HelpCircle,
   Home,
+  Shield,
   Skull,
   Sparkles,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import {
   CoOpMode,
+  CosmeticItem,
+  EquippedCosmetics,
   GameScreen,
   ProtagonistId,
   RoomState,
+  ThemeQuestion,
+  TrailObstacle,
   UserProfile,
   UserProgress,
 } from './types/game';
-import { getLevelById } from './data/levels';
+import {
+  drawLevelQuestions,
+  generateLevelObstacles,
+  getLevelById,
+} from './data/levels';
+import { DEFAULT_EQUIPPED } from './data/cosmetics';
 import {
   fetchSessionUser,
   loadLocalFallbackUser,
@@ -35,26 +46,30 @@ import { MainMenu } from './components/MainMenu';
 import { ProtagonistSelect } from './components/ProtagonistSelect';
 import { TourModal } from './components/TourModal';
 import { LevelSelect } from './components/LevelSelect';
-import { CanvasVisualPulse, ForestCanvas } from './engine/ForestCanvas';
+import { ShopModal } from './components/ShopModal';
+import {
+  CanvasVisualPulse,
+  ForestCanvas,
+  getTrailCenterX,
+} from './engine/ForestCanvas';
 import { PathEncounterOverlay } from './components/PathEncounterOverlay';
 import { BossFlashBattle } from './components/BossFlashBattle';
 
 interface ActivePathState {
   index: number;
-  phase: 'answer' | 'analyze' | 'resolved';
-  selectedOptionId: 'a' | 'b' | 'c' | null;
-  personalNote: string;
-  rejectionFeedback: string;
+  phase: 'choose' | 'handoff' | 'guess' | 'reveal';
+  selectedIndex: number | null;
+  guessedIndex: number | null;
 }
 
 interface BossBattleState {
-  stage: 'briefing' | 'answer' | 'analyze' | 'feedback' | 'victory' | 'defeat';
+  stage: 'briefing' | 'choose' | 'guess' | 'feedback' | 'victory' | 'defeat';
   bossHp: number;
-  hearts: number;
   roundIdx: number;
-  selectedOptionId: 'a' | 'b' | 'c' | null;
+  selectedIndex: number | null;
+  guessedIndex: number | null;
   feedbackText: string;
-  feedbackKind: 'hit' | 'block' | 'miss' | 'hurt';
+  feedbackKind: 'hit' | 'shield' | 'hurt';
   combo: number;
 }
 
@@ -85,9 +100,21 @@ export function App() {
 
   const [muted, setMuted] = useState(false);
   const [activeLevelId, setActiveLevelId] = useState(1);
+  const [runPathQuestions, setRunPathQuestions] = useState<ThemeQuestion[]>([]);
+  const [runBossQuestions, setRunBossQuestions] = useState<ThemeQuestion[]>([]);
+  const [obstacles, setObstacles] = useState<TrailObstacle[]>([]);
+  const [obstacleHpMap, setObstacleHpMap] = useState<Record<string, number>>({});
+  const [defeatedObstacleIds, setDefeatedObstacleIds] = useState<string[]>([]);
+  const [nearObstacle, setNearObstacle] = useState<TrailObstacle | null>(null);
+  const [bonusToast, setBonusToast] = useState<string>('');
+
   const [clearedCheckpoints, setClearedCheckpoints] = useState<number[]>([]);
+  const [hearts, setHearts] = useState(MAX_HEARTS);
+  const [bossShields, setBossShields] = useState(0);
+  const [bossPowerBoosts, setBossPowerBoosts] = useState(0);
   const [levelScore, setLevelScore] = useState(0);
   const [storyBannerOpen, setStoryBannerOpen] = useState(true);
+  const [pathDefeatOpen, setPathDefeatOpen] = useState(false);
   const [resetToken, setResetToken] = useState(0);
   const [autoAdvancePressed, setAutoAdvancePressed] = useState(false);
   const [visualPulse, setVisualPulse] = useState<CanvasVisualPulse | null>(null);
@@ -97,12 +124,26 @@ export function App() {
   const [bossBattle, setBossBattle] = useState<BossBattleState | null>(null);
 
   const bossFeedbackTimerRef = useRef<number | null>(null);
+  const bonusToastTimerRef = useRef<number | null>(null);
+  const coinsRef = useRef<number>(0);
+  const totalSyncRef = useRef<number>(0);
 
-  const triggerPulse = useCallback((kind: CanvasVisualPulse['kind']) => {
-    setVisualPulse({ id: Date.now() + Math.random(), kind });
+  coinsRef.current = user?.progress.coins ?? 0;
+  totalSyncRef.current = user?.progress.totalSyncPoints ?? 0;
+
+  const triggerPulse = useCallback(
+    (kind: CanvasVisualPulse['kind'], x?: number, y?: number) => {
+      setVisualPulse({ id: Date.now() + Math.random(), kind, x, y });
+    },
+    []
+  );
+
+  const showBonusToast = useCallback((msg: string) => {
+    setBonusToast(msg);
+    if (bonusToastTimerRef.current) window.clearTimeout(bonusToastTimerRef.current);
+    bonusToastTimerRef.current = window.setTimeout(() => setBonusToast(''), 2800);
   }, []);
 
-  // Restore session on startup
   useEffect(() => {
     let active = true;
     (async () => {
@@ -114,9 +155,7 @@ export function App() {
         setPendingOnboarding(!remoteUser.progress.tourCompleted);
       } else {
         const cached = loadLocalFallbackUser();
-        if (cached) {
-          saveLocalFallbackUser(null);
-        }
+        if (cached) saveLocalFallbackUser(null);
         setScreen('login');
       }
       setBooting(false);
@@ -149,30 +188,103 @@ export function App() {
     }
   }, []);
 
+  const awardCoins = useCallback(
+    (delta: number, extraPatch: Partial<UserProgress> = {}) => {
+      const nextCoins = Math.max(0, coinsRef.current + delta);
+      const nextTotal = Math.max(0, totalSyncRef.current + Math.max(0, delta));
+      coinsRef.current = nextCoins;
+      totalSyncRef.current = nextTotal;
+      updateProgress({
+        coins: nextCoins,
+        totalSyncPoints: nextTotal,
+        ...extraPatch,
+      });
+    },
+    [updateProgress]
+  );
+
   const startLevel = useCallback(
-    (levelId: number, broadcast = true) => {
-      if (bossFeedbackTimerRef.current) {
-        window.clearTimeout(bossFeedbackTimerRef.current);
+    (
+      levelId: number,
+      broadcast = true,
+      remotePayload?: {
+        pathQuestions?: ThemeQuestion[];
+        bossQuestions?: ThemeQuestion[];
+        obstacles?: TrailObstacle[];
       }
+    ) => {
+      if (bossFeedbackTimerRef.current) window.clearTimeout(bossFeedbackTimerRef.current);
+      const lvl = getLevelById(levelId);
+
+      let chosenPath: ThemeQuestion[];
+      let chosenBoss: ThemeQuestion[];
+      let chosenObstacles: TrailObstacle[];
+
+      if (
+        remotePayload?.pathQuestions &&
+        remotePayload?.bossQuestions &&
+        remotePayload?.obstacles
+      ) {
+        chosenPath = remotePayload.pathQuestions;
+        chosenBoss = remotePayload.bossQuestions;
+        chosenObstacles = remotePayload.obstacles;
+      } else {
+        const recentForLvl = user?.progress.recentQuestionIds?.[String(levelId)] || [];
+        const drawn = drawLevelQuestions(lvl, recentForLvl);
+        chosenPath = drawn.pathQuestions;
+        chosenBoss = drawn.bossQuestions;
+        chosenObstacles = generateLevelObstacles(lvl);
+
+        // Remember used question IDs so next game start prioritizes fresh ones
+        const nextRecent = Array.from(
+          new Set([...drawn.usedIds, ...recentForLvl])
+        ).slice(0, 10);
+        updateProgress({
+          recentQuestionIds: {
+            ...(user?.progress.recentQuestionIds || {}),
+            [String(levelId)]: nextRecent,
+          },
+        });
+      }
+
+      const initialHpMap: Record<string, number> = {};
+      for (const obs of chosenObstacles) initialHpMap[obs.id] = obs.maxHp;
+
       setActiveLevelId(levelId);
+      setRunPathQuestions(chosenPath);
+      setRunBossQuestions(chosenBoss);
+      setObstacles(chosenObstacles);
+      setObstacleHpMap(initialHpMap);
+      setDefeatedObstacleIds([]);
+      setNearObstacle(null);
       setClearedCheckpoints([]);
+      setHearts(MAX_HEARTS);
+      setBossShields(0);
+      setBossPowerBoosts(0);
       setLevelScore(0);
       setPathEncounter(null);
       setBossBattle(null);
+      setPathDefeatOpen(false);
       setStoryBannerOpen(true);
       setResetToken((t) => t + 1);
       setScreen('playing');
 
       if (broadcast && coopMode === 'online' && wsRef.current?.readyState === 1) {
         wsRef.current.send(
-          JSON.stringify({ type: 'game_event', event: 'start_level', levelId })
+          JSON.stringify({
+            type: 'game_event',
+            event: 'start_level',
+            levelId,
+            pathQuestions: chosenPath,
+            bossQuestions: chosenBoss,
+            obstacles: chosenObstacles,
+          })
         );
       }
     },
-    [coopMode]
+    [coopMode, updateProgress, user?.progress.recentQuestionIds]
   );
 
-  // Ref for incoming WebSocket events to always see latest handlers
   const wsHandlerRef = useRef<(msg: Record<string, unknown>) => void>(() => {});
 
   const ensureSocket = useCallback((): Promise<WebSocket> => {
@@ -222,6 +334,11 @@ export function App() {
       ? roomState.setup.girlName
       : user?.progress.girlName || 'Clara';
 
+  const equippedCosmetics: EquippedCosmetics =
+    coopMode === 'online' && roomState?.setup.equippedCosmetics
+      ? roomState.setup.equippedCosmetics
+      : user?.progress.equippedCosmetics || DEFAULT_EQUIPPED;
+
   const onlineSlot = coopMode === 'online' && roomState ? roomState.slot : null;
 
   const slotToWho = (slot: 'p1' | 'p2'): ProtagonistId => {
@@ -231,7 +348,53 @@ export function App() {
   const slotToName = (slot: 'p1' | 'p2') =>
     slotToWho(slot) === 'boy' ? boyName : girlName;
 
-  // Path Encounter Handlers
+  // Obstacle Cooperative Attack & Bonus Granting (pure, StrictMode-safe)
+  const handleAttackObstacle = useCallback(
+    (obstacleId: string, fromRemote = false) => {
+      const obs = obstacles.find((o) => o.id === obstacleId);
+      if (!obs || defeatedObstacleIds.includes(obstacleId)) return;
+
+      const curHp = obstacleHpMap[obstacleId] ?? obs.maxHp;
+      if (curHp <= 0) return;
+      const nextHp = Math.max(0, curHp - 1);
+
+      const ox = getTrailCenterX(obs.y) + obs.laneOffset;
+      triggerPulse('obstacle_hit', ox, obs.y);
+      sound.playClick();
+
+      setObstacleHpMap((prev) => ({ ...prev, [obstacleId]: nextHp }));
+
+      if (nextHp === 0) {
+        setDefeatedObstacleIds((def) =>
+          def.includes(obstacleId) ? def : [...def, obstacleId]
+        );
+        setNearObstacle((cur) => (cur?.id === obstacleId ? null : cur));
+        sound.playApprove();
+
+        if (obs.bonusType === 'points') {
+          setLevelScore((s) => s + 150);
+          if (user) awardCoins(150);
+          showBonusToast('Obstáculo derrotado! +150 pontos ganhos para a Loja!');
+        } else if (obs.bonusType === 'heart') {
+          setHearts((h) => Math.min(5, h + 1));
+          showBonusToast('Obstáculo derrotado! +1 Coração extra recuperado!');
+        } else if (obs.bonusType === 'shield') {
+          setBossShields((s) => s + 1);
+          showBonusToast('Obstáculo derrotado! +1 Escudo contra o Boss!');
+        } else if (obs.bonusType === 'power') {
+          setBossPowerBoosts((p) => p + 1);
+          showBonusToast('Obstáculo derrotado! +15% Dano extra contra o Boss!');
+        }
+      }
+
+      if (!fromRemote && coopMode === 'online') {
+        sendGameEvent('obstacle_hit', { obstacleId });
+      }
+    },
+    [awardCoins, coopMode, defeatedObstacleIds, obstacleHpMap, obstacles, sendGameEvent, showBonusToast, triggerPulse, user]
+  );
+
+  // Path Encounter Handlers (Choose -> Handoff/Guess -> Reveal)
   const handleReachCheckpoint = useCallback(
     (idx: number, fromRemote = false) => {
       setStoryBannerOpen(false);
@@ -239,10 +402,9 @@ export function App() {
         if (prev && prev.index === idx) return prev;
         return {
           index: idx,
-          phase: 'answer',
-          selectedOptionId: null,
-          personalNote: '',
-          rejectionFeedback: '',
+          phase: 'choose',
+          selectedIndex: null,
+          guessedIndex: null,
         };
       });
       if (!fromRemote && coopMode === 'online') {
@@ -252,73 +414,74 @@ export function App() {
     [coopMode, sendGameEvent]
   );
 
-  const handlePathSelectAndSend = useCallback(
-    (optionId: 'a' | 'b' | 'c', note: string, fromRemote = false) => {
-      setPathEncounter((prev) =>
-        prev
-          ? {
-              ...prev,
-              phase: 'analyze',
-              selectedOptionId: optionId,
-              personalNote: note,
-              rejectionFeedback: '',
-            }
-          : prev
-      );
-      if (!fromRemote && coopMode === 'online') {
-        sendGameEvent('path_answer', { optionId, note });
-      }
-    },
-    [coopMode, sendGameEvent]
-  );
-
-  const handlePathApprove = useCallback(
-    (fromRemote = false) => {
+  const handlePathChoose = useCallback(
+    (optionIndex: number, fromRemote = false) => {
       setPathEncounter((prev) => {
         if (!prev) return prev;
-        const idx = prev.index;
-        setClearedCheckpoints((cp) => (cp.includes(idx) ? cp : [...cp, idx]));
-        setLevelScore((s) => s + 100);
-        triggerPulse('approve');
-        sound.playApprove();
-        return { ...prev, phase: 'resolved' };
+        return {
+          ...prev,
+          phase: coopMode === 'local' && !fromRemote ? 'handoff' : 'guess',
+          selectedIndex: optionIndex,
+        };
       });
       if (!fromRemote && coopMode === 'online') {
-        sendGameEvent('path_approve');
-      }
-    },
-    [coopMode, sendGameEvent, triggerPulse]
-  );
-
-  const handlePathReject = useCallback(
-    (reason: string, fromRemote = false) => {
-      setPathEncounter((prev) =>
-        prev
-          ? {
-              ...prev,
-              phase: 'answer',
-              rejectionFeedback: reason,
-            }
-          : prev
-      );
-      if (!fromRemote && coopMode === 'online') {
-        sendGameEvent('path_reject', { reason });
+        sendGameEvent('path_choose', { optionIndex });
       }
     },
     [coopMode, sendGameEvent]
+  );
+
+  const handlePathHandoff = useCallback(() => {
+    setPathEncounter((prev) => (prev ? { ...prev, phase: 'guess' } : prev));
+  }, []);
+
+  const handlePathGuess = useCallback(
+    (optionIndex: number, fromRemote = false) => {
+      if (!pathEncounter || pathEncounter.phase !== 'guess') return;
+      const isMatch = pathEncounter.selectedIndex === optionIndex;
+      const ptsDelta = isMatch ? 150 : 30;
+      const encIndex = pathEncounter.index;
+
+      setPathEncounter({
+        ...pathEncounter,
+        phase: 'reveal',
+        guessedIndex: optionIndex,
+      });
+      setClearedCheckpoints((cp) => (cp.includes(encIndex) ? cp : [...cp, encIndex]));
+      setLevelScore((s) => s + ptsDelta);
+
+      if (user) awardCoins(ptsDelta);
+
+      if (isMatch) {
+        sound.playApprove();
+        triggerPulse('approve');
+      } else {
+        sound.playPlayerHurt();
+        triggerPulse('player_hurt');
+        setHearts((h) => Math.max(0, h - 1));
+      }
+
+      if (!fromRemote && coopMode === 'online') {
+        sendGameEvent('path_guess', { optionIndex });
+      }
+    },
+    [awardCoins, coopMode, pathEncounter, sendGameEvent, triggerPulse, user]
   );
 
   const handlePathContinue = useCallback(
     (fromRemote = false) => {
       setPathEncounter(null);
+      if (hearts <= 0) {
+        setPathDefeatOpen(true);
+      }
       if (!fromRemote && coopMode === 'online') {
         sendGameEvent('path_continue');
       }
     },
-    [coopMode, sendGameEvent]
+    [coopMode, hearts, sendGameEvent]
   );
 
-  // Boss Battle Handlers
+  // Boss Battle Handlers (5s Flash Choose + 5s Flash Guess)
   const handleReachBoss = useCallback(
     (fromRemote = false) => {
       setStoryBannerOpen(false);
@@ -328,9 +491,9 @@ export function App() {
           : {
               stage: 'briefing',
               bossHp: 100,
-              hearts: MAX_HEARTS,
               roundIdx: 0,
-              selectedOptionId: null,
+              selectedIndex: null,
+              guessedIndex: null,
               feedbackText: '',
               feedbackKind: 'hit',
               combo: 0,
@@ -345,12 +508,13 @@ export function App() {
 
   const handleBossStart = useCallback(
     (fromRemote = false) => {
+      setHearts((h) => Math.max(h, MAX_HEARTS));
       setBossBattle({
-        stage: 'answer',
+        stage: 'choose',
         bossHp: 100,
-        hearts: MAX_HEARTS,
         roundIdx: 0,
-        selectedOptionId: null,
+        selectedIndex: null,
+        guessedIndex: null,
         feedbackText: '',
         feedbackKind: 'hit',
         combo: 0,
@@ -363,10 +527,10 @@ export function App() {
   );
 
   const advanceBossAfterFeedback = useCallback(
-    (nextHp: number, nextHearts: number, nextScoreDelta: number) => {
+    (nextHp: number, nextHearts: number, scoreDelta: number) => {
       if (bossFeedbackTimerRef.current) window.clearTimeout(bossFeedbackTimerRef.current);
 
-      const finalScore = levelScore + nextScoreDelta;
+      const finalScore = levelScore + scoreDelta;
       bossFeedbackTimerRef.current = window.setTimeout(() => {
         if (nextHp <= 0) {
           sound.playVictory();
@@ -380,16 +544,14 @@ export function App() {
               new Set([...user.progress.completedLevels, activeLevelId])
             );
             const prevBest = user.progress.bestScores[String(activeLevelId)] || 0;
-            const totalSyncPoints =
-              user.progress.totalSyncPoints + Math.max(100, finalScore);
-            updateProgress({
+            const bonusClearCoins = 200;
+            awardCoins(bonusClearCoins, {
               unlockedLevel: nextUnlocked,
               completedLevels: completed,
               bestScores: {
                 ...user.progress.bestScores,
                 [String(activeLevelId)]: Math.max(prevBest, finalScore),
               },
-              totalSyncPoints,
             });
           }
         } else if (nextHearts <= 0) {
@@ -400,134 +562,159 @@ export function App() {
             prev
               ? {
                   ...prev,
-                  stage: 'answer',
+                  stage: 'choose',
                   roundIdx: prev.roundIdx + 1,
-                  selectedOptionId: null,
+                  selectedIndex: null,
+                  guessedIndex: null,
                 }
               : prev
           );
         }
-      }, 1350);
+      }, 1600);
     },
-    [activeLevelId, levelScore, updateProgress, user]
+    [activeLevelId, awardCoins, levelScore, updateProgress, user]
   );
 
-  const handleBossFlashAnswer = useCallback(
-    (optionId: 'a' | 'b' | 'c', fromRemote = false) => {
+  const handleBossChoose = useCallback(
+    (optionIndex: number, fromRemote = false) => {
       setBossBattle((prev) => {
-        if (!prev || prev.stage !== 'answer') return prev;
+        if (!prev || prev.stage !== 'choose') return prev;
         return {
           ...prev,
-          stage: 'analyze',
-          selectedOptionId: optionId,
+          stage: 'guess',
+          selectedIndex: optionIndex,
         };
       });
       if (!fromRemote && coopMode === 'online') {
-        sendGameEvent('boss_answer', { optionId });
+        sendGameEvent('boss_choose', { optionIndex });
       }
     },
     [coopMode, sendGameEvent]
   );
 
-  const handleBossFlashDecision = useCallback(
-    (approved: boolean, fromRemote = false) => {
-      setBossBattle((prev) => {
-        if (!prev || prev.stage !== 'analyze') return prev;
-        const round =
-          currentLevel.bossFlashRounds[prev.roundIdx % currentLevel.bossFlashRounds.length];
-        const opt = round.options.find((o) => o.id === prev.selectedOptionId);
-        const isHealthy = Boolean(opt?.isHealthy);
+  const handleBossGuess = useCallback(
+    (optionIndex: number, fromRemote = false) => {
+      if (!bossBattle || bossBattle.stage !== 'guess') return;
+      const isMatch = bossBattle.selectedIndex === optionIndex;
 
-        let nextHp = prev.bossHp;
-        let nextHearts = prev.hearts;
-        let nextCombo = prev.combo;
-        let feedbackText = '';
-        let feedbackKind: BossBattleState['feedbackKind'] = 'hit';
-        let scoreDelta = 0;
+      let nextHp = bossBattle.bossHp;
+      let nextHearts = hearts;
+      let nextCombo = bossBattle.combo;
+      let feedbackText = '';
+      let feedbackKind: BossBattleState['feedbackKind'] = 'hit';
+      let scoreDelta = 0;
 
-        if (approved && isHealthy) {
-          nextHp = Math.max(0, prev.bossHp - 25);
-          nextCombo += 1;
-          scoreDelta = 120 + nextCombo * 20;
-          feedbackKind = 'hit';
-          feedbackText = `Golpe de Sintonia! ${round.bossForm} sofreu 25% de dano!`;
-          sound.playBossHit();
-          triggerPulse('boss_hit');
-        } else if (!approved && !isHealthy) {
-          nextHp = Math.max(0, prev.bossHp - 20);
-          nextCombo += 1;
-          scoreDelta = 100 + nextCombo * 15;
-          feedbackKind = 'block';
-          feedbackText = 'Escudo Perfeito! Armadilha bloqueada com contra-ataque (-20% Boss)!';
-          sound.playBossHit();
-          triggerPulse('boss_hit');
-        } else if (!approved && isHealthy) {
-          nextCombo = 0;
-          feedbackKind = 'miss';
-          feedbackText = 'Desalinho! A resposta era saudável, mas faltou aprovação.';
-          sound.playReject();
-        } else {
-          nextHearts = Math.max(0, prev.hearts - 1);
-          nextCombo = 0;
-          feedbackKind = 'hurt';
-          feedbackText = 'Armadilha do Boss! Aprovaram uma armadilha (-1 Coração).';
-          sound.playPlayerHurt();
-          triggerPulse('player_hurt');
-        }
+      if (isMatch) {
+        const dmg = Math.min(100, 25 + bossPowerBoosts * 15);
+        nextHp = Math.max(0, bossBattle.bossHp - dmg);
+        nextCombo += 1;
+        scoreDelta = 150 + nextCombo * 25;
+        feedbackKind = 'hit';
+        feedbackText = `Sintonia Perfeita! Adivinhaste o teu par (-${dmg}% Boss)!`;
+        sound.playBossHit();
+        triggerPulse('boss_hit');
+      } else if (bossShields > 0) {
+        setBossShields((s) => Math.max(0, s - 1));
+        nextCombo = 0;
+        feedbackKind = 'shield';
+        feedbackText = 'Palpite diferente, mas o teu Escudo de Obstáculo bloqueou o ataque!';
+        sound.playApprove();
+      } else {
+        nextHearts = Math.max(0, hearts - 1);
+        setHearts(nextHearts);
+        nextCombo = 0;
+        feedbackKind = 'hurt';
+        feedbackText = 'Palpite diferente! O Boss aproveitou (-1 Coração).';
+        sound.playPlayerHurt();
+        triggerPulse('player_hurt');
+      }
 
-        if (scoreDelta > 0) setLevelScore((s) => s + scoreDelta);
-        advanceBossAfterFeedback(nextHp, nextHearts, scoreDelta);
+      if (scoreDelta > 0) {
+        setLevelScore((s) => s + scoreDelta);
+        if (user) awardCoins(scoreDelta);
+      }
 
-        return {
-          ...prev,
-          stage: 'feedback',
-          bossHp: nextHp,
-          hearts: nextHearts,
-          combo: nextCombo,
-          feedbackText,
-          feedbackKind,
-        };
+      setBossBattle({
+        ...bossBattle,
+        stage: 'feedback',
+        bossHp: nextHp,
+        guessedIndex: optionIndex,
+        combo: nextCombo,
+        feedbackText,
+        feedbackKind,
       });
 
+      advanceBossAfterFeedback(nextHp, nextHearts, scoreDelta);
+
       if (!fromRemote && coopMode === 'online') {
-        sendGameEvent('boss_decision', { approved });
+        sendGameEvent('boss_guess', { optionIndex });
       }
     },
-    [advanceBossAfterFeedback, coopMode, currentLevel.bossFlashRounds, sendGameEvent, triggerPulse]
+    [
+      advanceBossAfterFeedback,
+      awardCoins,
+      bossBattle,
+      bossPowerBoosts,
+      bossShields,
+      coopMode,
+      hearts,
+      sendGameEvent,
+      triggerPulse,
+      user,
+    ]
   );
 
   const handleBossTimeout = useCallback(
-    (phase: 'answer' | 'analyze', fromRemote = false) => {
-      setBossBattle((prev) => {
-        if (!prev || prev.stage !== phase) return prev;
-        const nextHearts = Math.max(0, prev.hearts - 1);
+    (phase: 'choose' | 'guess', fromRemote = false) => {
+      if (!bossBattle || bossBattle.stage !== phase) return;
+      let nextHearts = hearts;
+      let feedbackKind: BossBattleState['feedbackKind'] = 'hurt';
+      let feedbackText =
+        phase === 'choose'
+          ? 'Tempo esgotado (5s)! Demorou a escolher (-1 Coração).'
+          : 'Tempo esgotado (5s)! Demorou a adivinhar (-1 Coração).';
+
+      if (bossShields > 0) {
+        setBossShields((s) => Math.max(0, s - 1));
+        feedbackKind = 'shield';
+        feedbackText = 'Tempo esgotado (5s), mas o Escudo de Obstáculo protegeu a equipa!';
+        sound.playApprove();
+      } else {
+        nextHearts = Math.max(0, hearts - 1);
+        setHearts(nextHearts);
         sound.playPlayerHurt();
         triggerPulse('player_hurt');
-        advanceBossAfterFeedback(prev.bossHp, nextHearts, 0);
-        return {
-          ...prev,
-          stage: 'feedback',
-          hearts: nextHearts,
-          combo: 0,
-          feedbackKind: 'hurt',
-          feedbackText:
-            phase === 'answer'
-              ? 'Tempo esgotado (5s)! O Boss atacou antes da resposta!'
-              : 'Tempo esgotado (5s)! Demorou demais para aprovar ou bloquear!',
-        };
+      }
+
+      setBossBattle({
+        ...bossBattle,
+        stage: 'feedback',
+        combo: 0,
+        feedbackKind,
+        feedbackText,
       });
+
+      advanceBossAfterFeedback(bossBattle.bossHp, nextHearts, 0);
+
       if (!fromRemote && coopMode === 'online') {
         sendGameEvent('boss_timeout', { phase });
       }
     },
-    [advanceBossAfterFeedback, coopMode, sendGameEvent, triggerPulse]
+    [advanceBossAfterFeedback, bossBattle, bossShields, coopMode, hearts, sendGameEvent, triggerPulse]
   );
 
-  // Sync snapshot ref so late-joining guests get live state
   const snapshotRef = useRef({
     screen,
     activeLevelId,
+    runPathQuestions,
+    runBossQuestions,
+    obstacles,
+    obstacleHpMap,
+    defeatedObstacleIds,
     clearedCheckpoints,
+    hearts,
+    bossShields,
+    bossPowerBoosts,
     levelScore,
     pathEncounter,
     bossBattle,
@@ -536,14 +723,21 @@ export function App() {
   snapshotRef.current = {
     screen,
     activeLevelId,
+    runPathQuestions,
+    runBossQuestions,
+    obstacles,
+    obstacleHpMap,
+    defeatedObstacleIds,
     clearedCheckpoints,
+    hearts,
+    bossShields,
+    bossPowerBoosts,
     levelScore,
     pathEncounter,
     bossBattle,
     storyBannerOpen,
   };
 
-  // Wire WebSocket message listener
   wsHandlerRef.current = (msg) => {
     if (msg.type === 'room_error') {
       setRoomError(String(msg.message || 'Erro na sala.'));
@@ -578,7 +772,15 @@ export function App() {
       const snap = msg.snapshot as typeof snapshotRef.current;
       if (snap.screen === 'playing') {
         setActiveLevelId(snap.activeLevelId);
+        setRunPathQuestions(snap.runPathQuestions || []);
+        setRunBossQuestions(snap.runBossQuestions || []);
+        setObstacles(snap.obstacles || []);
+        setObstacleHpMap(snap.obstacleHpMap || {});
+        setDefeatedObstacleIds(snap.defeatedObstacleIds || []);
         setClearedCheckpoints(snap.clearedCheckpoints || []);
+        setHearts(snap.hearts ?? MAX_HEARTS);
+        setBossShields(snap.bossShields || 0);
+        setBossPowerBoosts(snap.bossPowerBoosts || 0);
         setLevelScore(snap.levelScore || 0);
         setPathEncounter(snap.pathEncounter || null);
         setBossBattle(snap.bossBattle || null);
@@ -596,21 +798,33 @@ export function App() {
       });
     } else if (msg.type === 'game_event') {
       const ev = String(msg.event);
-      if (ev === 'start_level') startLevel(Number(msg.levelId), false);
-      else if (ev === 'reach_checkpoint') handleReachCheckpoint(Number(msg.idx), true);
-      else if (ev === 'path_answer')
-        handlePathSelectAndSend(msg.optionId as 'a' | 'b' | 'c', String(msg.note || ''), true);
-      else if (ev === 'path_approve') handlePathApprove(true);
-      else if (ev === 'path_reject') handlePathReject(String(msg.reason || ''), true);
-      else if (ev === 'path_continue') handlePathContinue(true);
-      else if (ev === 'reach_boss') handleReachBoss(true);
-      else if (ev === 'boss_start') handleBossStart(true);
-      else if (ev === 'boss_answer')
-        handleBossFlashAnswer(msg.optionId as 'a' | 'b' | 'c', true);
-      else if (ev === 'boss_decision')
-        handleBossFlashDecision(Boolean(msg.approved), true);
-      else if (ev === 'boss_timeout')
-        handleBossTimeout(msg.phase as 'answer' | 'analyze', true);
+      if (ev === 'start_level') {
+        startLevel(Number(msg.levelId), false, {
+          pathQuestions: msg.pathQuestions as ThemeQuestion[],
+          bossQuestions: msg.bossQuestions as ThemeQuestion[],
+          obstacles: msg.obstacles as TrailObstacle[],
+        });
+      } else if (ev === 'obstacle_hit') {
+        handleAttackObstacle(String(msg.obstacleId), true);
+      } else if (ev === 'reach_checkpoint') {
+        handleReachCheckpoint(Number(msg.idx), true);
+      } else if (ev === 'path_choose') {
+        handlePathChoose(Number(msg.optionIndex), true);
+      } else if (ev === 'path_guess') {
+        handlePathGuess(Number(msg.optionIndex), true);
+      } else if (ev === 'path_continue') {
+        handlePathContinue(true);
+      } else if (ev === 'reach_boss') {
+        handleReachBoss(true);
+      } else if (ev === 'boss_start') {
+        handleBossStart(true);
+      } else if (ev === 'boss_choose') {
+        handleBossChoose(Number(msg.optionIndex), true);
+      } else if (ev === 'boss_guess') {
+        handleBossGuess(Number(msg.optionIndex), true);
+      } else if (ev === 'boss_timeout') {
+        handleBossTimeout(msg.phase as 'choose' | 'guess', true);
+      }
     }
   };
 
@@ -626,6 +840,7 @@ export function App() {
             boyName: user?.progress.boyName || 'Lucas',
             girlName: user?.progress.girlName || 'Clara',
             levelId: activeLevelId,
+            equippedCosmetics: user?.progress.equippedCosmetics || DEFAULT_EQUIPPED,
           },
         })
       );
@@ -647,7 +862,6 @@ export function App() {
     [ensureSocket]
   );
 
-  // Auto-join room from ?sala=XXXX once authenticated
   useEffect(() => {
     if (user && inviteRoomCode.length === 4 && !roomState) {
       setCoopMode('online');
@@ -671,6 +885,58 @@ export function App() {
     setMuted(next);
   };
 
+  const handleBuyCosmetic = (item: CosmeticItem) => {
+    if (!user) return;
+    if (user.progress.unlockedCosmetics.includes(item.id)) return;
+    if (user.progress.coins < item.price) return;
+
+    const nextCoins = user.progress.coins - item.price;
+    const nextUnlocked = Array.from(new Set([...user.progress.unlockedCosmetics, item.id]));
+    const nextEquipped = { ...user.progress.equippedCosmetics };
+
+    if (item.category === 'hat') {
+      nextEquipped.boyHat = item.id as EquippedCosmetics['boyHat'];
+      nextEquipped.girlHat = item.id as EquippedCosmetics['girlHat'];
+    } else if (item.category === 'outfit') {
+      nextEquipped.boyOutfit = item.id as EquippedCosmetics['boyOutfit'];
+      nextEquipped.girlOutfit = item.id as EquippedCosmetics['girlOutfit'];
+    } else if (item.category === 'companion') {
+      nextEquipped.companion = item.id as EquippedCosmetics['companion'];
+    } else if (item.category === 'trail') {
+      nextEquipped.trail = item.id as EquippedCosmetics['trail'];
+    }
+
+    updateProgress({
+      coins: nextCoins,
+      unlockedCosmetics: nextUnlocked,
+      equippedCosmetics: nextEquipped,
+    });
+
+    if (wsRef.current?.readyState === 1 && roomState) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'update_setup',
+          setup: { ...roomState.setup, equippedCosmetics: nextEquipped },
+        })
+      );
+    }
+  };
+
+  const handleEquipCosmetics = (patch: Partial<EquippedCosmetics>) => {
+    if (!user) return;
+    const nextEquipped = { ...user.progress.equippedCosmetics, ...patch };
+    updateProgress({ equippedCosmetics: nextEquipped });
+
+    if (wsRef.current?.readyState === 1 && roomState) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'update_setup',
+          setup: { ...roomState.setup, equippedCosmetics: nextEquipped },
+        })
+      );
+    }
+  };
+
   if (booting) {
     return (
       <ForestBackdrop>
@@ -681,7 +947,6 @@ export function App() {
     );
   }
 
-  // Non-playing full-screen storybook states
   if (screen === 'login' || !user) {
     return (
       <ForestBackdrop>
@@ -713,6 +978,7 @@ export function App() {
           initialP1={user.progress.protagonistP1}
           initialBoyName={user.progress.boyName}
           initialGirlName={user.progress.girlName}
+          equippedCosmetics={user.progress.equippedCosmetics}
           onBack={pendingOnboarding ? undefined : () => setScreen('menu')}
           onConfirm={(data) => {
             updateProgress(data);
@@ -765,6 +1031,19 @@ export function App() {
     );
   }
 
+  if (screen === 'shop') {
+    return (
+      <ForestBackdrop>
+        <ShopModal
+          progress={user.progress}
+          onBuyItem={handleBuyCosmetic}
+          onEquipCosmetics={handleEquipCosmetics}
+          onBack={() => setScreen('menu')}
+        />
+      </ForestBackdrop>
+    );
+  }
+
   if (screen === 'menu') {
     return (
       <ForestBackdrop>
@@ -794,6 +1073,7 @@ export function App() {
           }}
           onPlayLevel={(lvlId) => startLevel(lvlId)}
           onOpenLevels={() => setScreen('levels')}
+          onOpenShop={() => setScreen('shop')}
           onOpenProtagonist={() => {
             setPendingOnboarding(false);
             setScreen('protagonist');
@@ -814,34 +1094,36 @@ export function App() {
     );
   }
 
-  // PLAYING SCREEN: Top-Down 2D Forest Game World
   const activeResponderSlot: 'p1' | 'p2' | null = pathEncounter
     ? pathEncounter.index % 2 === 0
       ? 'p1'
       : 'p2'
-    : bossBattle && (bossBattle.stage === 'answer' || bossBattle.stage === 'analyze')
+    : bossBattle && (bossBattle.stage === 'choose' || bossBattle.stage === 'guess')
     ? bossBattle.roundIdx % 2 === 0
       ? 'p1'
       : 'p2'
     : null;
 
-  const activePhase: 'answer' | 'analyze' | null = pathEncounter
-    ? pathEncounter.phase === 'answer'
-      ? 'answer'
-      : pathEncounter.phase === 'analyze'
-      ? 'analyze'
+  const activePhase: 'choose' | 'guess' | null = pathEncounter
+    ? pathEncounter.phase === 'choose'
+      ? 'choose'
+      : pathEncounter.phase === 'guess'
+      ? 'guess'
       : null
-    : bossBattle && (bossBattle.stage === 'answer' || bossBattle.stage === 'analyze')
+    : bossBattle && (bossBattle.stage === 'choose' || bossBattle.stage === 'guess')
     ? bossBattle.stage
     : null;
 
   const nextCheckpointIdx = [0, 1, 2, 3, 4].find((i) => !clearedCheckpoints.includes(i));
+  const activePathQuestion =
+    pathEncounter &&
+    (runPathQuestions[pathEncounter.index] ||
+      currentLevel.questionPool[pathEncounter.index]);
 
   return (
     <div className="relative w-full h-full flex flex-col overflow-hidden bg-[#1b3014]">
       {/* Top Woodland HUD Bar */}
       <header className="relative z-20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-5 py-1.5 sm:py-2 bg-[#F6F0D8] border-b-[3px] border-[#3B2313] shadow-md">
-        {/* Top Row on Mobile / Left Group on Desktop */}
         <div className="flex items-center justify-between gap-2 min-w-0 sm:flex-1">
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -871,7 +1153,6 @@ export function App() {
             </div>
           </div>
 
-          {/* Mobile-only right controls on row 1 */}
           <div className="flex sm:hidden items-center gap-1 shrink-0">
             {coopMode === 'online' && roomState ? (
               <button
@@ -889,7 +1170,11 @@ export function App() {
                 className="wood-btn wood-btn-cream px-2 py-1 text-[11px]"
                 title="Copiar link de convite"
               >
-                {copiedHudLink ? <Check size={13} className="text-[#5B8E2D]" /> : <Globe size={13} className="text-[#2274A5]" />}
+                {copiedHudLink ? (
+                  <Check size={13} className="text-[#5B8E2D]" />
+                ) : (
+                  <Globe size={13} className="text-[#2274A5]" />
+                )}
                 <span>{copiedHudLink ? 'Copiado' : roomState.code}</span>
               </button>
             ) : (
@@ -929,7 +1214,6 @@ export function App() {
           </div>
         </div>
 
-        {/* Second Row on Mobile (Full Title + Hearts + Pts) / Right Group on Desktop */}
         <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 shrink-0">
           <div className="sm:hidden min-w-0 flex-1">
             <h1 className="text-xs font-extrabold text-[#3B2313] truncate">
@@ -958,25 +1242,40 @@ export function App() {
             />
           </div>
 
+          {bossShields > 0 && (
+            <span
+              title="Escudos ativos para o Boss"
+              className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[#DBEAFE] border border-[#2563EB] text-[#1E3A8A] inline-flex items-center gap-1"
+            >
+              <Shield size={12} /> {bossShields}
+            </span>
+          )}
+          {bossPowerBoosts > 0 && (
+            <span
+              title="Bónus de Dano ao Boss"
+              className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#D97706] text-[#92400E] inline-flex items-center gap-1"
+            >
+              <Zap size={12} /> +{bossPowerBoosts * 15}%
+            </span>
+          )}
+
           <div className="flex items-center gap-0.5 sm:gap-1 bg-[#FAF5E4] border-2 border-[#3B2313] px-2 py-0.5 sm:py-1 rounded-full shrink-0">
-            {Array.from({ length: MAX_HEARTS }).map((_, idx) => (
+            {Array.from({ length: Math.max(MAX_HEARTS, hearts) }).map((_, idx) => (
               <Heart
                 key={idx}
                 size={13}
                 className={
-                  idx < (bossBattle?.hearts ?? MAX_HEARTS)
-                    ? 'text-[#C9332B] fill-[#C9332B]'
-                    : 'text-[#C4B796]'
+                  idx < hearts ? 'text-[#C9332B] fill-[#C9332B]' : 'text-[#C4B796]'
                 }
               />
             ))}
           </div>
 
-          <span className="text-[11px] sm:text-xs font-extrabold text-[#3B2313] bg-[#E5A024]/30 border border-[#3B2313]/40 px-2 py-0.5 sm:py-1 rounded-full shrink-0">
-            {levelScore} pts
+          <span className="text-[11px] sm:text-xs font-extrabold text-[#3B2313] bg-[#E5A024]/30 border border-[#3B2313]/40 px-2 py-0.5 sm:py-1 rounded-full shrink-0 inline-flex items-center gap-1">
+            <Coins size={12} className="text-[#92400E]" />
+            {user.progress.coins}
           </span>
 
-          {/* Desktop-only action buttons */}
           <div className="hidden sm:flex items-center gap-2 shrink-0">
             {coopMode === 'online' && roomState ? (
               <button
@@ -994,7 +1293,11 @@ export function App() {
                 className="wood-btn wood-btn-cream px-2.5 py-1.5 text-xs"
                 title="Copiar link de convite desta sala online"
               >
-                {copiedHudLink ? <Check size={14} className="text-[#5B8E2D]" /> : <Globe size={14} className="text-[#2274A5]" />}
+                {copiedHudLink ? (
+                  <Check size={14} className="text-[#5B8E2D]" />
+                ) : (
+                  <Globe size={14} className="text-[#2274A5]" />
+                )}
                 <span>
                   {copiedHudLink
                     ? 'Copiado!'
@@ -1046,6 +1349,11 @@ export function App() {
       <main className="relative flex-1 min-h-0">
         <ForestCanvas
           level={currentLevel}
+          pathQuestions={runPathQuestions}
+          obstacles={obstacles}
+          obstacleHpMap={obstacleHpMap}
+          defeatedObstacleIds={defeatedObstacleIds}
+          equippedCosmetics={equippedCosmetics}
           protagonistP1={protagonistP1}
           boyName={boyName}
           girlName={girlName}
@@ -1054,7 +1362,7 @@ export function App() {
           clearedCheckpoints={clearedCheckpoints}
           bossDefeated={bossBattle?.stage === 'victory'}
           bossHpRatio={(bossBattle?.bossHp ?? 100) / 100}
-          encounterActive={Boolean(pathEncounter || bossBattle || inGameTourOpen)}
+          encounterActive={Boolean(pathEncounter || bossBattle || inGameTourOpen || pathDefeatOpen)}
           inBossFight={Boolean(bossBattle)}
           activeResponderSlot={activeResponderSlot}
           activePhase={activePhase}
@@ -1068,66 +1376,91 @@ export function App() {
           }}
           onReachCheckpoint={(idx) => handleReachCheckpoint(idx)}
           onReachBoss={() => handleReachBoss()}
+          onAttackObstacle={(obsId) => handleAttackObstacle(obsId)}
+          onNearObstacleChange={setNearObstacle}
           resetToken={resetToken}
         />
 
-        {/* Waiting for Remote Online Partner Banner */}
-        {coopMode === 'online' && roomState && !roomState.guestConnected && !pathEncounter && !bossBattle && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-xl">
-            <div className="storybook-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[#E6F2FC] border-[#2274A5]">
-              <div className="text-xs font-extrabold text-[#153E5C]">
-                Sala Online <span className="px-1.5 py-0.5 rounded bg-[#FFFDF5] border border-[#3B2313]">{roomState.code}</span> · À espera que o teu par entre à distância
-              </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  const url = `${window.location.origin}/?sala=${roomState.code}`;
-                  try {
-                    await navigator.clipboard.writeText(url);
-                    setCopiedHudLink(true);
-                    setTimeout(() => setCopiedHudLink(false), 2000);
-                  } catch {
-                    // ignore
-                  }
-                }}
-                className="wood-btn wood-btn-amber px-3 py-1 text-xs"
-              >
-                {copiedHudLink ? <Check size={13} /> : <Copy size={13} />}
-                {copiedHudLink ? 'Copiado!' : 'Copiar Link de Convite'}
-              </button>
-            </div>
+        {/* Bonus Earned Toast */}
+        {bonusToast && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-full bg-[#FEF08A] border-2 border-[#3B2313] shadow-lg text-xs sm:text-sm font-extrabold text-[#3B2313]">
+            {bonusToast}
           </div>
         )}
+
+        {/* Waiting for Remote Online Partner Banner */}
+        {coopMode === 'online' &&
+          roomState &&
+          !roomState.guestConnected &&
+          !pathEncounter &&
+          !bossBattle && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-xl">
+              <div className="storybook-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[#E6F2FC] border-[#2274A5]">
+                <div className="text-xs font-extrabold text-[#153E5C]">
+                  Sala Online{' '}
+                  <span className="px-1.5 py-0.5 rounded bg-[#FFFDF5] border border-[#3B2313]">
+                    {roomState.code}
+                  </span>{' '}
+                  · À espera do par à distância
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const url = `${window.location.origin}/?sala=${roomState.code}`;
+                    try {
+                      await navigator.clipboard.writeText(url);
+                      setCopiedHudLink(true);
+                      setTimeout(() => setCopiedHudLink(false), 2000);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="wood-btn wood-btn-amber px-3 py-1 text-xs"
+                >
+                  {copiedHudLink ? 'Copiado!' : 'Copiar Link de Convite'}
+                </button>
+              </div>
+            </div>
+          )}
 
         {/* Level Story Opening Card */}
-        {storyBannerOpen && !pathEncounter && !bossBattle && !(coopMode === 'online' && roomState && !roomState.guestConnected) && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-xl">
-            <div className="storybook-card p-3.5 sm:p-4 flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#5B8E2D]">
-                  <Sparkles size={14} />
-                  <span>História do Nível {currentLevel.id} · Tema: {currentLevel.title}</span>
+        {storyBannerOpen &&
+          !pathEncounter &&
+          !bossBattle &&
+          !(coopMode === 'online' && roomState && !roomState.guestConnected) && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-xl">
+              <div className="storybook-card p-3.5 sm:p-4 flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#5B8E2D]">
+                    <Sparkles size={14} />
+                    <span>
+                      Nível {currentLevel.id} · Tema: {currentLevel.title}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm font-bold text-[#3B2313] mt-1 leading-snug">
+                    {currentLevel.storyIntro}
+                  </p>
                 </div>
-                <p className="text-xs sm:text-sm font-bold text-[#3B2313] mt-1 leading-snug">
-                  {currentLevel.storyIntro}
-                </p>
+                <button
+                  type="button"
+                  onClick={() => setStoryBannerOpen(false)}
+                  className="wood-btn wood-btn-amber px-3 py-1.5 text-xs shrink-0"
+                >
+                  Começar Caminhada
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setStoryBannerOpen(false)}
-                className="wood-btn wood-btn-amber px-3 py-1.5 text-xs shrink-0"
-              >
-                Começar Caminhada
-              </button>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Bottom Co-op Controls & Quick Action Ribbon */}
-        {!pathEncounter && !bossBattle && (
+        {/* Bottom Co-op Controls & Obstacle Attack */}
+        {!pathEncounter && !bossBattle && !pathDefeatOpen && (
           <div className="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-20 w-[95%] max-w-2xl flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#F6F0D8]/95 border-[2.5px] border-[#3B2313] shadow-lg">
             <div className="text-[11px] sm:text-xs font-bold text-[#3B2313] min-w-0 truncate">
-              {coopMode === 'local' ? (
+              {nearObstacle ? (
+                <span className="text-[#B45309] font-extrabold">
+                  ⚡ Perto de {nearObstacle.name} ({nearObstacle.bonusLabel})!
+                </span>
+              ) : coopMode === 'local' ? (
                 <>
                   <span className="sm:hidden">Toca no trilho ou segura Avançar</span>
                   <span className="hidden sm:inline">
@@ -1140,7 +1473,7 @@ export function App() {
                 <>
                   <span className="sm:hidden">Sala {roomState?.code} · Toca no trilho</span>
                   <span className="hidden sm:inline">
-                    <strong>Sala {roomState?.code}:</strong> Move o teu explorador com{' '}
+                    <strong>Sala {roomState?.code}:</strong> Move com{' '}
                     <kbd className="px-1 bg-[#E5DAB7] border border-[#3B2313]/30 rounded">WASD</kbd> /{' '}
                     <kbd className="px-1 bg-[#E5DAB7] border border-[#3B2313]/30 rounded">Setas</kbd> ou clique!
                   </span>
@@ -1149,6 +1482,17 @@ export function App() {
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {nearObstacle && (
+                <button
+                  type="button"
+                  onClick={() => handleAttackObstacle(nearObstacle.id)}
+                  className="wood-btn wood-btn-crimson px-3 py-1.5 text-xs animate-pulse"
+                >
+                  <Zap size={14} />
+                  Atacar ({obstacleHpMap[nearObstacle.id] ?? nearObstacle.maxHp})
+                </button>
+              )}
+
               <button
                 type="button"
                 onPointerDown={() => setAutoAdvancePressed(true)}
@@ -1174,64 +1518,105 @@ export function App() {
                   }}
                   className="wood-btn wood-btn-amber px-2.5 sm:px-3 py-1.5 text-xs"
                 >
-                  {nextCheckpointIdx !== undefined
-                    ? `Marco ${nextCheckpointIdx + 1}`
-                    : 'Boss'}
+                  {nextCheckpointIdx !== undefined ? `Marco ${nextCheckpointIdx + 1}` : 'Boss'}
                 </button>
               )}
             </div>
           </div>
         )}
 
-        {/* Path Milestone Co-op Question Overlay */}
-        {pathEncounter && (
+        {/* Path Milestone Choose & Guess Overlay */}
+        {pathEncounter && activePathQuestion && (
           <PathEncounterOverlay
             encounterIndex={pathEncounter.index}
-            encounter={currentLevel.pathEncounters[pathEncounter.index]}
+            question={activePathQuestion}
             responderSlot={pathEncounter.index % 2 === 0 ? 'p1' : 'p2'}
-            analyzerSlot={pathEncounter.index % 2 === 0 ? 'p2' : 'p1'}
+            guesserSlot={pathEncounter.index % 2 === 0 ? 'p2' : 'p1'}
             responderWho={slotToWho(pathEncounter.index % 2 === 0 ? 'p1' : 'p2')}
             responderName={slotToName(pathEncounter.index % 2 === 0 ? 'p1' : 'p2')}
-            analyzerWho={slotToWho(pathEncounter.index % 2 === 0 ? 'p2' : 'p1')}
-            analyzerName={slotToName(pathEncounter.index % 2 === 0 ? 'p2' : 'p1')}
+            guesserWho={slotToWho(pathEncounter.index % 2 === 0 ? 'p2' : 'p1')}
+            guesserName={slotToName(pathEncounter.index % 2 === 0 ? 'p2' : 'p1')}
             coopMode={coopMode}
             onlineSlot={onlineSlot}
             phase={pathEncounter.phase}
-            selectedOptionId={pathEncounter.selectedOptionId}
-            personalNote={pathEncounter.personalNote}
-            rejectionFeedback={pathEncounter.rejectionFeedback}
-            onSelectAndSend={(opt, note) => handlePathSelectAndSend(opt, note)}
-            onApprove={() => handlePathApprove()}
-            onReject={(reason) => handlePathReject(reason)}
+            selectedIndex={pathEncounter.selectedIndex}
+            guessedIndex={pathEncounter.guessedIndex}
+            equippedCosmetics={equippedCosmetics}
+            onResponderPick={(idx) => handlePathChoose(idx)}
+            onConfirmHandoff={handlePathHandoff}
+            onGuesserPick={(idx) => handlePathGuess(idx)}
             onContinueTrail={() => handlePathContinue()}
           />
         )}
 
-        {/* 5-Second Flash Boss Battle Overlay */}
+        {/* Trail Hearts Depleted Modal */}
+        {pathDefeatOpen && (
+          <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#120F16]/65 backdrop-blur-[2px]">
+            <div className="storybook-card modal-enter w-full max-w-md p-6 text-center space-y-4">
+              <h2 className="text-2xl font-extrabold text-[#8F1D17]">
+                Os corações esgotaram-se no trilho!
+              </h2>
+              <p className="text-sm font-bold text-[#4D341F]">
+                Ao reiniciar o nível recebem um conjunto totalmente novo de perguntas e novos obstáculos com bónus!
+              </p>
+              <div className="flex justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => startLevel(currentLevel.id)}
+                  className="wood-btn wood-btn-primary px-5 py-2.5 text-sm"
+                >
+                  Recomeçar com Novas Perguntas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen('menu')}
+                  className="wood-btn wood-btn-cream px-4 py-2.5 text-sm"
+                >
+                  Menu
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 5-Second Flash Boss Battle (Choose + Guess) */}
         {bossBattle && (
           <BossFlashBattle
             level={currentLevel}
+            bossQuestions={
+              runBossQuestions.length > 0
+                ? runBossQuestions
+                : currentLevel.questionPool.slice(5, 10)
+            }
             protagonistP1={protagonistP1}
             boyName={boyName}
             girlName={girlName}
             coopMode={coopMode}
             onlineSlot={onlineSlot}
-            hearts={bossBattle.hearts}
-            maxHearts={MAX_HEARTS}
+            hearts={hearts}
+            maxHearts={Math.max(MAX_HEARTS, hearts)}
             bossHp={bossBattle.bossHp}
             roundIdx={bossBattle.roundIdx}
             stage={bossBattle.stage}
-            selectedOptionId={bossBattle.selectedOptionId}
+            selectedIndex={bossBattle.selectedIndex}
+            guessedIndex={bossBattle.guessedIndex}
             feedbackText={bossBattle.feedbackText}
             feedbackKind={bossBattle.feedbackKind}
             combo={bossBattle.combo}
             score={levelScore}
+            bossShields={bossShields}
+            bossPowerBoosts={bossPowerBoosts}
+            equippedCosmetics={equippedCosmetics}
             onStartBattle={() => handleBossStart()}
-            onFlashAnswer={(opt) => handleBossFlashAnswer(opt)}
-            onFlashDecision={(approved) => handleBossFlashDecision(approved)}
+            onFlashChoose={(idx) => handleBossChoose(idx)}
+            onFlashGuess={(idx) => handleBossGuess(idx)}
             onFlashTimeout={(phase) => handleBossTimeout(phase)}
             onRetryBoss={() => handleBossStart()}
             onNextLevel={() => startLevel(Math.min(20, currentLevel.id + 1))}
+            onOpenShop={() => {
+              setBossBattle(null);
+              setScreen('shop');
+            }}
             onOpenLevels={() => {
               setBossBattle(null);
               setScreen('levels');
@@ -1243,7 +1628,6 @@ export function App() {
           />
         )}
 
-        {/* Optional In-Game Tour Replay Modal */}
         {inGameTourOpen && (
           <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#11200E]/65 backdrop-blur-[2px]">
             <TourModal

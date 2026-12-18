@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Compass, ShieldCheck } from 'lucide-react';
-import { ProtagonistId } from '../types/game';
+import { EquippedCosmetics, ProtagonistId } from '../types/game';
 import { CharacterPortrait } from './CharacterArt';
 import { sound } from '../utils/sound';
 
@@ -8,6 +8,7 @@ interface ProtagonistSelectProps {
   initialP1: ProtagonistId;
   initialBoyName: string;
   initialGirlName: string;
+  equippedCosmetics?: EquippedCosmetics;
   onConfirm: (data: {
     protagonistP1: ProtagonistId;
     boyName: string;
@@ -20,6 +21,7 @@ export const ProtagonistSelect: React.FC<ProtagonistSelectProps> = ({
   initialP1,
   initialBoyName,
   initialGirlName,
+  equippedCosmetics,
   onConfirm,
   onBack,
 }) => {
@@ -101,7 +103,13 @@ export const ProtagonistSelect: React.FC<ProtagonistSelectProps> = ({
             {p1 === 'boy' ? 'Jogador 1 (WASD)' : 'Jogador 2 (Setas)'}
           </span>
 
-          <CharacterPortrait who="boy" mood={p1 === 'boy' ? 'celebrate' : 'happy'} size={108} />
+          <CharacterPortrait
+            who="boy"
+            mood={p1 === 'boy' ? 'celebrate' : 'happy'}
+            size={108}
+            hatId={equippedCosmetics?.boyHat}
+            outfitId={equippedCosmetics?.boyOutfit}
+          />
 
           <h3 className="text-xl font-extrabold text-[#3B2313] mt-2">O Menino</h3>
           <p className="text-xs text-[#5C4028] font-semibold mt-0.5 mb-3">
@@ -156,7 +164,13 @@ export const ProtagonistSelect: React.FC<ProtagonistSelectProps> = ({
             {p1 === 'girl' ? 'Jogador 1 (WASD)' : 'Jogador 2 (Setas)'}
           </span>
 
-          <CharacterPortrait who="girl" mood={p1 === 'girl' ? 'celebrate' : 'happy'} size={108} />
+          <CharacterPortrait
+            who="girl"
+            mood={p1 === 'girl' ? 'celebrate' : 'happy'}
+            size={108}
+            hatId={equippedCosmetics?.girlHat}
+            outfitId={equippedCosmetics?.girlOutfit}
+          />
 
           <h3 className="text-xl font-extrabold text-[#3B2313] mt-2">A Menina</h3>
           <p className="text-xs text-[#5C4028] font-semibold mt-0.5 mb-3">
@@ -185,7 +199,7 @@ export const ProtagonistSelect: React.FC<ProtagonistSelectProps> = ({
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t-2 border-[#DDD0A6]">
         <div className="flex items-center gap-2 text-xs font-bold text-[#5C4028]">
           <ShieldCheck size={16} className="text-[#5B8E2D] shrink-0" />
-          <span>Em cada questão, um responde e o outro analisa se aprova para progredir.</span>
+          <span>Em cada desafio, um escolhe a resposta e o outro tenta adivinhar para avançarem!</span>
         </div>
         <button type="submit" className="wood-btn wood-btn-primary px-6 py-3 text-base w-full sm:w-auto">
           <Compass size={18} />

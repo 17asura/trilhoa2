@@ -1,17 +1,19 @@
 # Trilho a 2
 
-Jogo web cooperativo 2D visto de cima para duas pessoas, passado numa floresta ilustrada que muda de bioma ao longo de **20 níveis** (20 temas, 200 desafios reais da vida a dois e 200 encontros/bosses).
+Jogo web cooperativo 2D visto de cima para duas pessoas, passado numa floresta ilustrada que muda de bioma ao longo de **20 níveis** (20 temas e **300 perguntas coerentes de escolha múltipla** ligadas aos desafios da vida a dois e bosses temáticos).
 
-Um dos jogadores responde aos dilemas que surgem ao longo do trilho e o outro analisa se aprova para conseguirem avançar juntos até ao Boss — onde enfrentam uma batalha em **Flash Round** com um máximo de **5 segundos** por etapa para responder e aprovar ou bloquear armadilhas.
+Um dos jogadores escolhe a sua resposta e o outro tenta adivinhar o que o parceiro escolheu para avançarem juntos no trilho. Pelo caminho surgem **obstáculos interativos** que dão bónus (pontos para a loja, corações extras, escudos e poder) e uma **Loja Cosmética** para comprar e equipar chapéus, trajes, companheiros e rastos. Na clareira final enfrentam o Boss numa batalha de escolha múltipla em **Flash Round** com um máximo de **5 segundos** por etapa.
 
 ---
 
 ## Funcionalidades
 
 - **Vista de cima 2D (Top-Down) em Canvas:** trilho sinuoso na floresta com duas faixas lado a lado, copas de árvores em camadas, vinhas, cogumelos, flores silvestres, pedras, borboletas e transições de bioma por nível.
-- **Cooperação Assimétrica:** os papéis alternam a cada marco — **Respondedor** (escolhe a abordagem e pode adicionar nota pessoal) e **Analisador** (aprova para progredir ou pede nova resposta).
-- **Batalha com o Boss (Flash Round — 5s):** rondas rápidas com cronómetro máximo de 5,0 segundos para responder (`1`/`2`/`3` ou toque/clique) e 5,0 segundos para aprovar ataques saudáveis (`Enter`/`E`) ou bloquear armadilhas (`Backspace`/`Q`).
-- **20 Níveis & 200 Desafios:** de *Comunicação e Silêncios* e *Finanças e Gestão Doméstica* até *Crescimento Pessoal, Ambição e Ritmos Diferentes*, com opção de Modo Livre para desbloquear todos os níveis.
+- **Cooperação "Adivinha o Par" (Escolha Múltipla):** em cada marco, o Respondedor escolhe secretamente entre 4 opções (com ecrã de passagem privado no modo local) e o parceiro tenta adivinhar a sua escolha.
+- **Perguntas Sempre Diferentes:** cada um dos 20 níveis tem um banco de 15 perguntas coerentes com o tema; a cada início de jogo o sorteio prioriza perguntas não vistas e baralha as opções.
+- **Obstáculos com Bónus no Trilho:** obstáculos destrutíveis pelo caminho (tecla `E`, toque no obstáculo ou botão de ataque) recompensam com **+150 pontos**, **+1 Coração**, **Escudo Boss** ou **+15% Dano Boss**.
+- **Batalha com o Boss (Flash Round — 5s):** escolha múltipla rápida igual à do trilho, com cronómetro máximo de **5,0 segundos** para escolher (`1`–`4` ou toque) e **5,0 segundos** para o par adivinhar.
+- **Loja Cosmética:** gasta os pontos ganhos para comprar e equipar **Chapéus** (Cogumelo, Coroa de Flores, Explorador, Coroa Real), **Trajes**, **Companheiros** (Borboleta, Pirilampo, Raposinha) e **Rastos** visíveis nos retratos e no mapa 2D.
 - **Protagonistas, Conta & Onboarding:** registo/login ou entrada rápida como convidado com progresso persistido, escolha e personalização de nomes do **Menino** e da **Menina**, menu principal, mapa dos 20 temas e **Tour Inicial** interativo.
 - **2 Modos de Jogo:**
   - **Mesmo Ecrã (Local):** `WASD` (Jogador 1) + `Setas` (Jogador 2), `Espaço`, toque/arrasto no caminho ou botões no ecrã.

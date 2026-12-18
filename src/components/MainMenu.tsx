@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
-  BookOpen,
   Check,
+  Coins,
   Compass,
   Copy,
   Globe,
@@ -11,6 +11,7 @@ import {
   LogOut,
   Map,
   Play,
+  ShoppingBag,
   Sparkles,
   Users,
   Volume2,
@@ -35,6 +36,7 @@ interface MainMenuProps {
   onUpdateRoomNames: (boyName: string, girlName: string) => void;
   onPlayLevel: (levelId: number) => void;
   onOpenLevels: () => void;
+  onOpenShop: () => void;
   onOpenProtagonist: () => void;
   onOpenTour: () => void;
   onToggleUnlockAll: (val: boolean) => void;
@@ -55,6 +57,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onUpdateRoomNames,
   onPlayLevel,
   onOpenLevels,
+  onOpenShop,
   onOpenProtagonist,
   onOpenTour,
   onToggleUnlockAll,
@@ -127,8 +130,20 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b-2 border-[#DFD2AC]">
         <div className="flex items-center gap-3">
           <div className="flex -space-x-3">
-            <CharacterPortrait who="boy" mood="happy" size={50} />
-            <CharacterPortrait who="girl" mood="happy" size={50} />
+            <CharacterPortrait
+              who="boy"
+              mood="happy"
+              size={50}
+              hatId={progress.equippedCosmetics.boyHat}
+              outfitId={progress.equippedCosmetics.boyOutfit}
+            />
+            <CharacterPortrait
+              who="girl"
+              mood="happy"
+              size={50}
+              hatId={progress.equippedCosmetics.girlHat}
+              outfitId={progress.equippedCosmetics.girlOutfit}
+            />
           </div>
           <div>
             <div className="flex items-center gap-2">
@@ -139,9 +154,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 </span>
               )}
             </div>
-            <div className="text-xs font-bold text-[#5C4028]">
-              {p1Name} &amp; {p2Name} · {completedCount}/20 níveis concluídos ·{' '}
-              {progress.totalSyncPoints} pts sintonia
+            <div className="text-xs font-bold text-[#5C4028] flex flex-wrap items-center gap-x-1.5">
+              <span>{p1Name} &amp; {p2Name}</span>
+              <span>· {completedCount}/20 níveis</span>
+              <span className="inline-flex items-center gap-1 text-[#92400E]">
+                · <Coins size={12} /> {progress.coins} pts
+              </span>
             </div>
           </div>
         </div>
@@ -499,12 +517,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           type="button"
           onClick={() => {
             sound.playClick();
-            onOpenLevels();
+            onOpenShop();
           }}
-          className="wood-btn wood-btn-cream py-2.5 px-4 text-sm"
+          className="wood-btn wood-btn-amber py-2.5 px-4 text-sm"
         >
-          <BookOpen size={16} className="text-[#C9332B]" />
-          Explorar 20 Temas e Bosses
+          <ShoppingBag size={16} />
+          Loja Cosmética ({progress.coins} pts)
         </button>
       </div>
     </div>

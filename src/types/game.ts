@@ -8,7 +8,34 @@ export type GameScreen =
   | 'protagonist'
   | 'tour'
   | 'levels'
+  | 'shop'
   | 'playing';
+
+export type CosmeticCategory = 'hat' | 'outfit' | 'companion' | 'trail';
+
+export type HatId = 'none' | 'mushroom_hat' | 'flower_crown' | 'explorer_cap' | 'golden_crown';
+export type OutfitId = 'classic' | 'royal_blue' | 'sunset_amber' | 'emerald_knight';
+export type CompanionId = 'none' | 'butterfly_pet' | 'firefly_lantern' | 'mini_fox';
+export type TrailEffectId = 'classic' | 'petal_trail' | 'sparkle_trail';
+
+export interface CosmeticItem {
+  id: string;
+  name: string;
+  description: string;
+  category: CosmeticCategory;
+  price: number;
+  previewColor: string;
+  accentColor: string;
+}
+
+export interface EquippedCosmetics {
+  boyHat: HatId;
+  girlHat: HatId;
+  boyOutfit: OutfitId;
+  girlOutfit: OutfitId;
+  companion: CompanionId;
+  trail: TrailEffectId;
+}
 
 export interface UserProgress {
   protagonistP1: ProtagonistId;
@@ -19,6 +46,10 @@ export interface UserProgress {
   completedLevels: number[];
   bestScores: Record<string, number>;
   totalSyncPoints: number;
+  coins: number;
+  unlockedCosmetics: string[];
+  equippedCosmetics: EquippedCosmetics;
+  recentQuestionIds: Record<string, number[]>;
   unlockAllMode: boolean;
 }
 
@@ -68,38 +99,31 @@ export interface BiomePalette {
   hazardTag: HazardTag;
 }
 
-export interface PathOption {
-  id: 'a' | 'b' | 'c';
-  label: string;
-  stance: 'constructive' | 'balanced' | 'pitfall';
-  insight: string;
-}
-
-export interface PathEncounter {
+/**
+ * Coherent 4-option multiple choice question where Player A picks their genuine answer
+ * and Player B tries to guess what Player A chose.
+ */
+export interface ThemeQuestion {
   id: number;
-  problemText: string;
+  topicRef: string;
   bossName: string;
   environment: string;
-  mechanicDesc: string;
   storyLine: string;
-  question: string;
-  options: [PathOption, PathOption, PathOption];
+  prompt: string;
+  options: [string, string, string, string];
+  discussionTip: string;
 }
 
-export interface FlashOption {
-  id: 'a' | 'b' | 'c';
-  label: string;
-  isHealthy: boolean;
-}
+export type ObstacleBonusType = 'points' | 'heart' | 'shield' | 'power';
 
-export interface BossFlashRound {
-  id: number;
-  problemText: string;
-  bossForm: string;
-  environment: string;
-  mechanicDesc: string;
-  flashPrompt: string;
-  options: [FlashOption, FlashOption, FlashOption];
+export interface TrailObstacle {
+  id: string;
+  y: number;
+  laneOffset: number;
+  name: string;
+  bonusType: ObstacleBonusType;
+  bonusLabel: string;
+  maxHp: number;
 }
 
 export interface LevelDefinition {
@@ -112,8 +136,7 @@ export interface LevelDefinition {
   mainBossName: string;
   mainBossTitle: string;
   palette: BiomePalette;
-  pathEncounters: PathEncounter[];
-  bossFlashRounds: BossFlashRound[];
+  questionPool: ThemeQuestion[];
 }
 
 export interface RoomState {
@@ -126,5 +149,6 @@ export interface RoomState {
     boyName: string;
     girlName: string;
     levelId: number;
+    equippedCosmetics?: EquippedCosmetics;
   };
 }

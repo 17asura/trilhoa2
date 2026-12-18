@@ -76,17 +76,51 @@ export function createDefaultProgress() {
     completedLevels: [],
     bestScores: {},
     totalSyncPoints: 0,
+    coins: 200,
+    unlockedCosmetics: ['none', 'classic'],
+    equippedCosmetics: {
+      boyHat: 'none',
+      girlHat: 'none',
+      boyOutfit: 'classic',
+      girlOutfit: 'classic',
+      companion: 'none',
+      trail: 'classic',
+    },
+    recentQuestionIds: {},
     unlockAllMode: false,
   };
 }
 
 function sanitizeUser(user) {
+  const defaults = createDefaultProgress();
+  const rawProgress = user.progress || {};
+  const coins =
+    typeof rawProgress.coins === 'number'
+      ? rawProgress.coins
+      : typeof rawProgress.totalSyncPoints === 'number'
+      ? rawProgress.totalSyncPoints + 200
+      : defaults.coins;
   return {
     id: user.id,
     username: user.username,
     displayName: user.displayName,
     isGuest: Boolean(user.isGuest),
-    progress: { ...createDefaultProgress(), ...(user.progress || {}) },
+    progress: {
+      ...defaults,
+      ...rawProgress,
+      coins,
+      unlockedCosmetics: Array.isArray(rawProgress.unlockedCosmetics)
+        ? Array.from(new Set([...defaults.unlockedCosmetics, ...rawProgress.unlockedCosmetics]))
+        : defaults.unlockedCosmetics,
+      equippedCosmetics: {
+        ...defaults.equippedCosmetics,
+        ...(rawProgress.equippedCosmetics || {}),
+      },
+      recentQuestionIds:
+        rawProgress.recentQuestionIds && typeof rawProgress.recentQuestionIds === 'object'
+          ? rawProgress.recentQuestionIds
+          : {},
+    },
     createdAt: user.createdAt,
   };
 }
@@ -231,6 +265,33 @@ export function saveUserProgress(token, patch) {
       : {}),
     ...(typeof patch.totalSyncPoints === 'number'
       ? { totalSyncPoints: Math.max(0, Math.round(patch.totalSyncPoints)) }
+      : {}),
+    ...(typeof patch.coins === 'number'
+      ? { coins: Math.max(0, Math.round(patch.coins)) }
+      : {}),
+    ...(Array.isArray(patch.unlockedCosmetics)
+      ? {
+          unlockedCosmetics: Array.from(
+            new Set([...(current.unlockedCosmetics || ['none', 'classic']), ...patch.unlockedCosmetics])
+          ),
+        }
+      : {}),
+    ...(patch.equippedCosmetics && typeof patch.equippedCosmetics === 'object'
+      ? {
+          equippedCosmetics: {
+            ...createDefaultProgress().equippedCosmetics,
+            ...(current.equippedCosmetics || {}),
+            ...patch.equippedCosmetics,
+          },
+        }
+      : {}),
+    ...(patch.recentQuestionIds && typeof patch.recentQuestionIds === 'object'
+      ? {
+          recentQuestionIds: {
+            ...(current.recentQuestionIds || {}),
+            ...patch.recentQuestionIds,
+          },
+        }
       : {}),
   };
 

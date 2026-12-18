@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Flame, Heart, ShieldAlert, Skull, Sparkles, Timer, X } from 'lucide-react';
-import { BossFlashRound, CoOpMode, LevelDefinition, ProtagonistId } from '../types/game';
+import { Flame, Heart, Shield, ShieldAlert, Skull, Sparkles, Timer, Zap } from 'lucide-react';
+import {
+  CoOpMode,
+  EquippedCosmetics,
+  LevelDefinition,
+  ProtagonistId,
+  ThemeQuestion,
+} from '../types/game';
 import { CharacterPortrait } from './CharacterArt';
 import { sound } from '../utils/sound';
 
@@ -8,6 +14,7 @@ export const FLASH_LIMIT_MS = 5000;
 
 interface BossFlashBattleProps {
   level: LevelDefinition;
+  bossQuestions: ThemeQuestion[];
   protagonistP1: ProtagonistId;
   boyName: string;
   girlName: string;
@@ -17,24 +24,30 @@ interface BossFlashBattleProps {
   maxHearts: number;
   bossHp: number;
   roundIdx: number;
-  stage: 'briefing' | 'answer' | 'analyze' | 'feedback' | 'victory' | 'defeat';
-  selectedOptionId: 'a' | 'b' | 'c' | null;
+  stage: 'briefing' | 'choose' | 'guess' | 'feedback' | 'victory' | 'defeat';
+  selectedIndex: number | null;
+  guessedIndex: number | null;
   feedbackText: string;
-  feedbackKind: 'hit' | 'block' | 'miss' | 'hurt';
+  feedbackKind: 'hit' | 'shield' | 'hurt';
   combo: number;
   score: number;
+  bossShields: number;
+  bossPowerBoosts: number;
+  equippedCosmetics: EquippedCosmetics;
   onStartBattle: () => void;
-  onFlashAnswer: (optionId: 'a' | 'b' | 'c') => void;
-  onFlashDecision: (approved: boolean) => void;
-  onFlashTimeout: (phase: 'answer' | 'analyze') => void;
+  onFlashChoose: (optionIndex: number) => void;
+  onFlashGuess: (optionIndex: number) => void;
+  onFlashTimeout: (phase: 'choose' | 'guess') => void;
   onRetryBoss: () => void;
   onNextLevel: () => void;
+  onOpenShop: () => void;
   onOpenLevels: () => void;
   onBackMenu: () => void;
 }
 
 export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
   level,
+  bossQuestions,
   protagonistP1,
   boyName,
   girlName,
@@ -45,17 +58,22 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
   bossHp,
   roundIdx,
   stage,
-  selectedOptionId,
+  selectedIndex,
+  guessedIndex,
   feedbackText,
   feedbackKind,
   combo,
   score,
+  bossShields,
+  bossPowerBoosts,
+  equippedCosmetics,
   onStartBattle,
-  onFlashAnswer,
-  onFlashDecision,
+  onFlashChoose,
+  onFlashGuess,
   onFlashTimeout,
   onRetryBoss,
   onNextLevel,
+  onOpenShop,
   onOpenLevels,
   onBackMenu,
 }) => {
@@ -63,12 +81,11 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
   const timeoutFiredRef = useRef(false);
   const lastSecondTickRef = useRef<number>(5);
 
-  const flashRound: BossFlashRound =
-    level.bossFlashRounds[roundIdx % level.bossFlashRounds.length];
+  const activeQuestion: ThemeQuestion =
+    bossQuestions[roundIdx % bossQuestions.length] || level.questionPool[0];
 
-  // Alternate Responder / Analyzer each flash round!
   const responderSlot: 'p1' | 'p2' = roundIdx % 2 === 0 ? 'p1' : 'p2';
-  const analyzerSlot: 'p1' | 'p2' = responderSlot === 'p1' ? 'p2' : 'p1';
+  const guesserSlot: 'p1' | 'p2' = responderSlot === 'p1' ? 'p2' : 'p1';
 
   const slotToWho = (slot: 'p1' | 'p2'): ProtagonistId => {
     if (slot === 'p1') return protagonistP1;
@@ -79,15 +96,15 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
 
   const responderWho = slotToWho(responderSlot);
   const responderName = slotToName(responderSlot);
-  const analyzerWho = slotToWho(analyzerSlot);
-  const analyzerName = slotToName(analyzerSlot);
+  const guesserWho = slotToWho(guesserSlot);
+  const guesserName = slotToName(guesserSlot);
 
-  const canAnswer = coopMode === 'local' || onlineSlot === responderSlot;
-  const canAnalyze = coopMode === 'local' || onlineSlot === analyzerSlot;
+  const canChoose = coopMode === 'local' || onlineSlot === responderSlot;
+  const canGuess = coopMode === 'local' || onlineSlot === guesserSlot;
 
-  // Strict 5-second Flash Timer for Answer & Analyze stages!
+  // Strict 5.0-second Flash Timer for Choose & Guess stages
   useEffect(() => {
-    if (stage !== 'answer' && stage !== 'analyze') {
+    if (stage !== 'choose' && stage !== 'guess') {
       setTimeLeftMs(FLASH_LIMIT_MS);
       timeoutFiredRef.current = false;
       return;
@@ -112,10 +129,9 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
       if (remaining <= 0 && !timeoutFiredRef.current) {
         timeoutFiredRef.current = true;
         window.clearInterval(interval);
-        // Only the active actor (or local host) emits timeout so online stays synced cleanly
         const isAuthoritative =
           coopMode === 'local' ||
-          (stage === 'answer' ? onlineSlot === responderSlot : onlineSlot === analyzerSlot);
+          (stage === 'choose' ? onlineSlot === responderSlot : onlineSlot === guesserSlot);
         if (isAuthoritative) {
           onFlashTimeout(stage);
         }
@@ -123,38 +139,32 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
     }, 50);
 
     return () => window.clearInterval(interval);
-  }, [stage, roundIdx, coopMode, onlineSlot, responderSlot, analyzerSlot, onFlashTimeout]);
+  }, [stage, roundIdx, coopMode, onlineSlot, responderSlot, guesserSlot, onFlashTimeout]);
 
-  // Keyboard hotkeys for ultra-snappy 5s Flash Round play!
+  // Keyboard hotkeys 1, 2, 3, 4 for 5s Flash Round
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (stage === 'answer' && canAnswer) {
-        if (e.key === '1') onFlashAnswer('a');
-        else if (e.key === '2') onFlashAnswer('b');
-        else if (e.key === '3') onFlashAnswer('c');
-      } else if (stage === 'analyze' && canAnalyze) {
-        if (e.key === 'Enter' || e.key.toLowerCase() === 'e') {
-          e.preventDefault();
-          onFlashDecision(true);
-        } else if (e.key === 'Backspace' || e.key.toLowerCase() === 'q') {
-          e.preventDefault();
-          onFlashDecision(false);
-        }
+      const keyMap: Record<string, number> = { '1': 0, '2': 1, '3': 2, '4': 3 };
+      if (!(e.key in keyMap)) return;
+      const idx = keyMap[e.key];
+      if (stage === 'choose' && canChoose) {
+        onFlashChoose(idx);
+      } else if (stage === 'guess' && canGuess) {
+        onFlashGuess(idx);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stage, canAnswer, canAnalyze, onFlashAnswer, onFlashDecision]);
+  }, [stage, canChoose, canGuess, onFlashChoose, onFlashGuess]);
 
   const timePct = Math.max(0, Math.min(100, (timeLeftMs / FLASH_LIMIT_MS) * 100));
   const timeSecDisplay = (timeLeftMs / 1000).toFixed(1);
-  const chosenOpt = flashRound.options.find((o) => o.id === selectedOptionId);
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-2.5 sm:p-5 bg-[#120F16]/65 backdrop-blur-[2px]">
       <div className="storybook-card modal-enter w-full max-w-2xl p-4 sm:p-6 max-h-[94dvh] overflow-y-auto forest-scroll">
         {/* Top Boss Arena Status Ribbon */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b-2 border-[#DFD2AC]">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b-2 border-[#DFD2AC]">
           <div>
             <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#C9332B]">
               <Skull size={15} />
@@ -165,10 +175,19 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
             </h2>
           </div>
 
-          {/* Hearts & Combo */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {bossShields > 0 && (
+              <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[#DBEAFE] border border-[#2563EB] text-[#1E3A8A] inline-flex items-center gap-1">
+                <Shield size={12} /> {bossShields}
+              </span>
+            )}
+            {bossPowerBoosts > 0 && (
+              <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#D97706] text-[#92400E] inline-flex items-center gap-1">
+                <Zap size={12} /> +{bossPowerBoosts * 15}%
+              </span>
+            )}
             {combo > 1 && (
-              <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-[#E5A024] border border-[#3B2313] text-[#3B2313]">
+              <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#E5A024] border border-[#3B2313] text-[#3B2313]">
                 Combo ×{combo}
               </span>
             )}
@@ -176,7 +195,7 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
               {Array.from({ length: maxHearts }).map((_, idx) => (
                 <Heart
                   key={idx}
-                  size={16}
+                  size={15}
                   className={idx < hearts ? 'text-[#C9332B] fill-[#C9332B]' : 'text-[#C4B796]'}
                 />
               ))}
@@ -189,7 +208,7 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
           <div className="mt-3">
             <div className="flex items-center justify-between text-xs font-extrabold text-[#3B2313] mb-1">
               <span>Vida do Boss: {bossHp}%</span>
-              <span className="text-[#6E421B]">Forma atual: {flashRound.bossForm}</span>
+              <span className="text-[#6E421B] truncate ml-2">{activeQuestion.bossName}</span>
             </div>
             <div className="h-3.5 rounded-full bg-[#DED3AE] border-2 border-[#3B2313] overflow-hidden">
               <div
@@ -206,15 +225,22 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
             <div className="p-4 rounded-2xl bg-[#3B2313] text-[#F6F0D8] border-2 border-[#3B2313]">
               <div className="flex items-center gap-2 text-xs font-extrabold text-[#FACC15] mb-1">
                 <Flame size={15} />
-                Batalha Flash Round · Máximo 5 Segundos por Etapa!
+                Batalha Flash Round · Adivinhação em 5 Segundos!
               </div>
               <p className="text-sm font-bold leading-relaxed text-[#F5ECD2]">
-                {level.mainBossTitle} ergue-se no coração de <strong>{level.biomeName}</strong>!
+                {level.mainBossTitle} ergue-se em <strong>{level.biomeName}</strong>!
               </p>
               <ul className="mt-2.5 space-y-1 text-xs font-semibold text-[#E8DCB8]">
-                <li>• <strong>5.0s para responder</strong> (teclas <kbd className="px-1 bg-[#5C3A21] rounded">1</kbd> <kbd className="px-1 bg-[#5C3A21] rounded">2</kbd> <kbd className="px-1 bg-[#5C3A21] rounded">3</kbd> ou clique).</li>
-                <li>• <strong>5.0s para o par aprovar ou bloquear</strong> (<kbd className="px-1 bg-[#5C3A21] rounded">Enter</kbd> Aprova · <kbd className="px-1 bg-[#5C3A21] rounded">Backspace</kbd> Bloqueia).</li>
-                <li>• Aprovar resposta saudável causa dano crítico! Se o par escolher uma armadilha, bloqueia antes do golpe!</li>
+                <li>
+                  • <strong>5.0s para escolher:</strong> um elemento escolhe rapidamente 1 das 4 respostas (teclas{' '}
+                  <kbd className="px-1 bg-[#5C3A21] rounded">1</kbd>-<kbd className="px-1 bg-[#5C3A21] rounded">4</kbd> ou toque).
+                </li>
+                <li>
+                  • <strong>5.0s para adivinhar:</strong> o parceiro tenta adivinhar qual opção o par acabou de escolher!
+                </li>
+                <li>
+                  • Acertar causa <strong>dano crítico</strong> ao Boss; errar ou esgotar o tempo faz o Boss atacar!
+                </li>
               </ul>
             </div>
 
@@ -234,17 +260,17 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
           </div>
         )}
 
-        {/* STAGE 2 & 3: LIVE 5-SECOND FLASH ROUND */}
-        {(stage === 'answer' || stage === 'analyze') && (
-          <div className="mt-4 space-y-3.5">
+        {/* STAGE 2 & 3: LIVE 5-SECOND CHOOSE & GUESS */}
+        {(stage === 'choose' || stage === 'guess') && (
+          <div className="mt-3.5 space-y-3">
             {/* Strict 5.0s Countdown Bar */}
             <div className="p-3 rounded-2xl bg-[#2F1B0E] text-[#FFFDF5] border-2 border-[#3B2313]">
               <div className="flex items-center justify-between text-xs font-extrabold mb-1.5">
                 <span className="flex items-center gap-1.5 text-[#FACC15]">
                   <Timer size={15} />
-                  {stage === 'answer'
-                    ? `${responderName} RESPONDE RÁPIDO!`
-                    : `${analyzerName} ANALISA E DECIDE!`}
+                  {stage === 'choose'
+                    ? `${responderName} ESCOLHE RÁPIDO!`
+                    : `${guesserName} ADIVINHA O PAR!`}
                 </span>
                 <span
                   className={`text-sm px-2 py-0.5 rounded font-extrabold ${
@@ -264,94 +290,75 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
               </div>
             </div>
 
-            {/* Boss Attack Prompt */}
-            <div className="p-3.5 rounded-2xl bg-[#EFE5C3] border-2 border-[#3B2313]/40">
+            {/* Question Prompt */}
+            <div className="p-3 rounded-2xl bg-[#EFE5C3] border-2 border-[#3B2313]/40">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-extrabold text-[#6E421B] mb-1">
-                <span>Ataque: {flashRound.bossForm}</span>
-                <span>Ambiente: {flashRound.environment}</span>
+                <span>Ambiente: {activeQuestion.environment}</span>
+                {stage === 'guess' && (
+                  <span className="text-[#255918]">🔒 {responderName} já escolheu!</span>
+                )}
               </div>
-              <p className="text-base font-extrabold text-[#3B2313]">{flashRound.flashPrompt}</p>
+              <p className="text-sm sm:text-base font-extrabold text-[#3B2313] leading-snug">
+                {activeQuestion.prompt}
+              </p>
             </div>
 
-            {/* Answer Options OR Partner Approval */}
-            {stage === 'answer' ? (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-[#492A0F]">
-                  <CharacterPortrait who={responderWho} mood="determined" size={38} />
-                  <span>
-                    {canAnswer
-                      ? `${responderName}, escolhe rápido (1, 2 ou 3):`
-                      : `A aguardar resposta relâmpago de ${responderName}...`}
-                  </span>
-                </div>
+            {/* Active Actor & 4 Multiple Choice Buttons */}
+            <div className="flex items-center gap-2.5 text-xs font-extrabold text-[#492A0F]">
+              <CharacterPortrait
+                who={stage === 'choose' ? responderWho : guesserWho}
+                mood="determined"
+                size={40}
+                hatId={
+                  (stage === 'choose' ? responderWho : guesserWho) === 'boy'
+                    ? equippedCosmetics.boyHat
+                    : equippedCosmetics.girlHat
+                }
+                outfitId={
+                  (stage === 'choose' ? responderWho : guesserWho) === 'boy'
+                    ? equippedCosmetics.boyOutfit
+                    : equippedCosmetics.girlOutfit
+                }
+              />
+              <span>
+                {stage === 'choose'
+                  ? canChoose
+                    ? `${responderName}, escolhe rápido (1 a 4):`
+                    : `${responderName} está a escolher...`
+                  : canGuess
+                  ? `${guesserName}, o que escolheu ${responderName}?`
+                  : `${guesserName} está a tentar adivinhar...`}
+              </span>
+            </div>
 
-                {canAnswer && (
-                  <div className="grid grid-cols-1 gap-2">
-                    {flashRound.options.map((opt, idx) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          sound.playClick();
-                          onFlashAnswer(opt.id);
-                        }}
-                        className="wood-btn wood-btn-cream justify-start text-left px-4 py-3 text-sm"
-                      >
-                        <span className="w-6 h-6 rounded-full bg-[#E5A024] border border-[#3B2313] text-[#3B2313] font-extrabold text-xs flex items-center justify-center shrink-0">
-                          {idx + 1}
-                        </span>
-                        <span>{opt.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="p-3 rounded-2xl bg-[#FFFDF5] border-2 border-[#3B2313] flex flex-wrap items-center gap-2.5 sm:gap-3">
-                  <CharacterPortrait who={responderWho} mood="determined" size={44} />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[11px] font-extrabold text-[#6E421B]">
-                      {responderName} escolheu:
-                    </div>
-                    <div className="text-sm sm:text-base font-extrabold text-[#3B2313] break-words">
-                      &ldquo;{chosenOpt?.label || '...'}&rdquo;
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 sm:pl-2 sm:border-l border-[#E6DCB8]">
-                    <CharacterPortrait who={analyzerWho} mood="thinking" size={34} />
-                    <span className="text-[11px] font-extrabold text-[#3E7A26]">
-                      {analyzerName} decide
+            {((stage === 'choose' && canChoose) || (stage === 'guess' && canGuess)) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {activeQuestion.options.map((opt, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      if (stage === 'choose') {
+                        sound.playClick();
+                        onFlashChoose(idx);
+                      } else {
+                        onFlashGuess(idx);
+                      }
+                    }}
+                    className="wood-btn wood-btn-cream justify-start text-left px-3 py-2.5 text-xs sm:text-sm"
+                  >
+                    <span
+                      className={`w-6 h-6 rounded-full border border-[#3B2313] font-extrabold text-xs flex items-center justify-center shrink-0 ${
+                        stage === 'choose'
+                          ? 'bg-[#E5A024] text-[#3B2313]'
+                          : 'bg-[#5B8E2D] text-[#FFFDF5]'
+                      }`}
+                    >
+                      {idx + 1}
                     </span>
-                  </div>
-                </div>
-
-                {!canAnalyze ? (
-                  <p className="text-center text-sm font-extrabold text-[#492A0F] p-3 bg-[#EDE3BE] rounded-xl">
-                    {analyzerName} está a decidir se aprova ou bloqueia...
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-                    <button
-                      type="button"
-                      onClick={() => onFlashDecision(false)}
-                      className="wood-btn wood-btn-crimson py-3.5 px-2.5 sm:px-4 text-xs sm:text-sm"
-                    >
-                      <X size={17} />
-                      <span>Bloquear</span>
-                      <span className="hidden sm:inline">(Armadilha!)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onFlashDecision(true)}
-                      className="wood-btn wood-btn-primary py-3.5 px-2.5 sm:px-4 text-xs sm:text-sm"
-                    >
-                      <Check size={17} />
-                      <span>Aprovar</span>
-                      <span className="hidden sm:inline">e Atacar!</span>
-                    </button>
-                  </div>
-                )}
+                    <span className="leading-snug">{opt}</span>
+                  </button>
+                ))}
               </div>
             )}
           </div>
@@ -360,22 +367,36 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
         {/* STAGE 4: ROUND FEEDBACK */}
         {stage === 'feedback' && (
           <div
-            className={`mt-4 p-5 rounded-2xl border-2 text-center space-y-2 ${
-              feedbackKind === 'hit' || feedbackKind === 'block'
+            className={`mt-4 p-4 sm:p-5 rounded-2xl border-2 text-center space-y-2.5 ${
+              feedbackKind === 'hit'
                 ? 'bg-[#E1F1CE] border-[#5B8E2D] text-[#224215]'
-                : feedbackKind === 'miss'
-                ? 'bg-[#FEF3C7] border-[#D97706] text-[#78350F]'
+                : feedbackKind === 'shield'
+                ? 'bg-[#DBEAFE] border-[#2563EB] text-[#1E3A8A]'
                 : 'bg-[#FDE2E1] border-[#C9332B] text-[#7F1D1D]'
             }`}
           >
             <div className="flex justify-center">
-              {feedbackKind === 'hit' || feedbackKind === 'block' ? (
-                <Sparkles size={28} />
+              {feedbackKind === 'hit' ? (
+                <Sparkles size={26} />
+              ) : feedbackKind === 'shield' ? (
+                <Shield size={26} />
               ) : (
-                <ShieldAlert size={28} />
+                <ShieldAlert size={26} />
               )}
             </div>
-            <p className="text-lg font-extrabold">{feedbackText}</p>
+            <p className="text-base sm:text-lg font-extrabold">{feedbackText}</p>
+            {selectedIndex !== null && (
+              <div className="text-xs font-bold bg-white/65 rounded-xl p-2.5 border border-black/10 text-left space-y-1">
+                <div>
+                  <strong>{responderName} escolheu:</strong> {activeQuestion.options[selectedIndex]}
+                </div>
+                {guessedIndex !== null && (
+                  <div>
+                    <strong>{guesserName} palpitou:</strong> {activeQuestion.options[guessedIndex]}
+                  </div>
+                )}
+              </div>
+            )}
             <p className="text-xs font-bold opacity-85">A preparar próxima ronda relâmpago...</p>
           </div>
         )}
@@ -384,13 +405,25 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
         {stage === 'victory' && (
           <div className="mt-4 space-y-4 text-center">
             <div className="flex items-center justify-center gap-4">
-              <CharacterPortrait who="boy" mood="celebrate" size={82} />
-              <CharacterPortrait who="girl" mood="celebrate" size={82} />
+              <CharacterPortrait
+                who="boy"
+                mood="celebrate"
+                size={82}
+                hatId={equippedCosmetics.boyHat}
+                outfitId={equippedCosmetics.boyOutfit}
+              />
+              <CharacterPortrait
+                who="girl"
+                mood="celebrate"
+                size={82}
+                hatId={equippedCosmetics.girlHat}
+                outfitId={equippedCosmetics.girlOutfit}
+              />
             </div>
 
             <div className="p-4 rounded-2xl bg-[#E1F1CE] border-2 border-[#5B8E2D]">
               <span className="inline-block text-xs font-extrabold px-3 py-0.5 rounded-full bg-[#5B8E2D] text-[#FFFDF5] mb-1.5">
-                Boss Derrotado! · {score} Pontos de Sintonia
+                Boss Derrotado! · +{score} Pontos para a Loja
               </span>
               <h3 className="text-2xl font-extrabold text-[#253D1B]">
                 Nível {level.id} Concluído!
@@ -400,7 +433,7 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
               </p>
             </div>
 
-            <div className="flex flex-wrap justify-center gap-3">
+            <div className="flex flex-wrap justify-center gap-2.5">
               {level.id < 20 && (
                 <button
                   type="button"
@@ -408,20 +441,30 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
                     sound.playApprove();
                     onNextLevel();
                   }}
-                  className="wood-btn wood-btn-primary px-6 py-3 text-sm"
+                  className="wood-btn wood-btn-primary px-5 py-2.5 text-sm"
                 >
-                  Avançar para Nível {level.id + 1}
+                  Nível {level.id + 1}
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => {
                   sound.playClick();
+                  onOpenShop();
+                }}
+                className="wood-btn wood-btn-amber px-4 py-2.5 text-sm"
+              >
+                Loja Cosmética
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playClick();
                   onOpenLevels();
                 }}
-                className="wood-btn wood-btn-amber px-5 py-3 text-sm"
+                className="wood-btn wood-btn-cream px-4 py-2.5 text-sm"
               >
-                Mapa de Níveis
+                20 Níveis
               </button>
               <button
                 type="button"
@@ -429,7 +472,7 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
                   sound.playClick();
                   onBackMenu();
                 }}
-                className="wood-btn wood-btn-cream px-5 py-3 text-sm"
+                className="wood-btn wood-btn-cream px-4 py-2.5 text-sm"
               >
                 Menu
               </button>
@@ -445,7 +488,7 @@ export const BossFlashBattle: React.FC<BossFlashBattleProps> = ({
                 Os corações esgotaram-se nesta batalha!
               </h3>
               <p className="text-sm font-bold text-[#7F1D1D] mt-1.5">
-                Não perderam o progresso do caminho — respirem fundo e enfrentem o Boss de novo com sintonia!
+                Não perderam os marcos anteriores — tentem derrotar o Boss novamente!
               </p>
             </div>
 

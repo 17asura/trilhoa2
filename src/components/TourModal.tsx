@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Flame, Footprints, MessageCircleHeart, Timer } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Coins,
+  Flame,
+  Footprints,
+  MessageCircleHeart,
+  Timer,
+} from 'lucide-react';
 import { ProtagonistId } from '../types/game';
 import { CharacterPortrait } from './CharacterArt';
 import { sound } from '../utils/sound';
@@ -20,71 +29,74 @@ export const TourModal: React.FC<TourModalProps> = ({
 
   const slides = [
     {
-      badge: 'Passo 1 de 4 · O Trilho da Floresta',
-      title: 'Caminhem lado a lado vista de cima',
-      icon: <Footprints size={22} className="text-[#5B8E2D]" />,
+      badge: 'Passo 1 de 4 · O Trilho e Obstáculos',
+      title: 'Caminhem juntos e derrotem obstáculos',
+      icon: <Footprints size={20} className="text-[#5B8E2D]" />,
       description:
-        `${boyName} e ${girlName} avançam para cima ao longo do caminho verde na floresta. Em cada marco de pedra, o par junta-se para enfrentar um desafio real da vida a dois.`,
+        `${boyName} e ${girlName} sobem o caminho verde na floresta até à clareira do Boss. Pelo trilho aparecem obstáculos com bónus — ataquem juntos (tecla E, clique no obstáculo ou botão no ecrã) para ganhar Pontos, Corações extras ou Escudos!`,
       visual: (
-        <div className="bg-[#5B8E2D] border-2 border-[#3B2313] rounded-2xl p-4 flex items-center justify-around relative overflow-hidden">
+        <div className="bg-[#46B62C] border-2 border-[#3B2313] rounded-2xl p-4 flex items-center justify-around relative overflow-hidden">
           <div className="flex flex-col items-center gap-1">
-            <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#F6F0D8] border border-[#3B2313]">
-              ↑ WASD / Clique
+            <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#F6F0D8] border border-[#3B2313]">
+              ↑ WASD / Toque
             </span>
-            <CharacterPortrait who="boy" mood="determined" size={76} />
+            <CharacterPortrait who="boy" mood="determined" size={72} />
             <span className="text-xs font-extrabold text-[#FFFDF5]">{boyName}</span>
           </div>
-          <div className="h-24 w-0.5 border-l-2 border-dashed border-[#FFFDF5]/50" />
+          <div className="px-2.5 py-1.5 rounded-xl bg-[#FEF08A] border-2 border-[#3B2313] text-center">
+            <div className="text-[11px] font-extrabold text-[#3B2313]">⚡ Obstáculo</div>
+            <div className="text-[10px] font-bold text-[#6E421B]">Dá Bónus!</div>
+          </div>
           <div className="flex flex-col items-center gap-1">
-            <span className="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-[#F6F0D8] border border-[#3B2313]">
+            <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#F6F0D8] border border-[#3B2313]">
               ↑ Setas / Espaço
             </span>
-            <CharacterPortrait who="girl" mood="determined" size={76} />
+            <CharacterPortrait who="girl" mood="determined" size={72} />
             <span className="text-xs font-extrabold text-[#FFFDF5]">{girlName}</span>
           </div>
         </div>
       ),
-      tip: 'Podem usar teclas separadas (WASD + Setas), segurar Espaço para caminhar juntos ou clicar no caminho!',
+      tip: 'Podem jogar lado a lado no mesmo ecrã ou à distância em Multiplayer Online com link de convite!',
     },
     {
-      badge: 'Passo 2 de 4 · Responder e Analisar',
-      title: 'Um responde, o outro aprova para progredir',
-      icon: <MessageCircleHeart size={22} className="text-[#C9332B]" />,
+      badge: 'Passo 2 de 4 · Adivinha a Escolha do Par',
+      title: 'Um escolhe, o outro tenta adivinhar',
+      icon: <MessageCircleHeart size={20} className="text-[#C9332B]" />,
       description:
-        'Em cada obstáculo do trilho, um dos elementos escolhe como reagir ao dilema (e pode escrever uma nota pessoal). O outro analisa com calma: se aprovar, a barreira abre-se e ambos avançam!',
+        'Em cada marco aparece uma pergunta de escolha múltipla sobre o tema do nível. Um elemento escolhe secretamente a sua resposta; logo a seguir, o parceiro tenta adivinhar qual foi a opção escolhida!',
       visual: (
         <div className="grid grid-cols-2 gap-3 bg-[#E9DFBC] border-2 border-[#3B2313] rounded-2xl p-3.5">
           <div className="bg-[#FFFDF5] border-2 border-[#3B2313] rounded-xl p-2.5 text-center">
             <span className="inline-block text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[#E5A024] border border-[#3B2313] mb-1">
-              1. Responde
+              1. Escolhe
             </span>
             <p className="text-xs font-bold text-[#3B2313]">
-              Escolhe a abordagem para o problema e envia ao parceiro.
+              Responde em segredo entre 4 opções reais.
             </p>
           </div>
           <div className="bg-[#FFFDF5] border-2 border-[#3B2313] rounded-xl p-2.5 text-center">
             <span className="inline-block text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[#5B8E2D] text-[#FFFDF5] border border-[#3B2313] mb-1">
-              2. Analisa & Aprova
+              2. Adivinha
             </span>
             <p className="text-xs font-bold text-[#3B2313]">
-              Aprova para abrir o caminho ou pede revisão se discordar.
+              Se acertares na resposta do teu par, ganham pontos e sintonia!
             </p>
           </div>
         </div>
       ),
-      tip: 'Os papéis de Respondedor e Analisador alternam automaticamente a cada marco da história.',
+      tip: 'A cada início de jogo as perguntas são sorteadas de forma diferente dentro do tema do nível!',
     },
     {
-      badge: 'Passo 3 de 4 · Batalha com o Boss (Flash Round)',
-      title: '5 segundos para responder e 5 para aprovar!',
-      icon: <Timer size={22} className="text-[#E5A024]" />,
+      badge: 'Passo 3 de 4 · Batalha com o Boss (5s)',
+      title: 'Escolha múltipla rápida em 5 segundos!',
+      icon: <Timer size={20} className="text-[#E5A024]" />,
       description:
-        'No topo da floresta espera o Boss do Tema! A batalha é um Flash Round intenso: o Respondedor tem no máximo 5 segundos para agir e o parceiro tem 5 segundos para aprovar boas respostas ou bloquear armadilhas!',
+        'Na clareira final enfrentam o Boss em Flash Round: 5 segundos para o Respondedor escolher uma das 4 opções e 5 segundos para o par adivinhar! Acertar dá golpe crítico no Boss; errar ou esgotar o tempo faz perder 1 coração.',
       visual: (
         <div className="bg-[#3B2313] text-[#F6F0D8] border-2 border-[#3B2313] rounded-2xl p-4 space-y-2">
           <div className="flex items-center justify-between text-xs font-extrabold">
             <span className="flex items-center gap-1.5 text-[#FACC15]">
-              <Flame size={15} /> MODO FLASH RELÂMPAGO
+              <Flame size={15} /> FLASH BOSS (4 OPÇÕES)
             </span>
             <span className="px-2 py-0.5 rounded bg-[#C9332B] text-[#FFFDF5]">Máx 5.0s</span>
           </div>
@@ -92,24 +104,24 @@ export const TourModal: React.FC<TourModalProps> = ({
             <div className="h-full w-3/4 bg-gradient-to-r from-[#5B8E2D] via-[#FACC15] to-[#C9332B]" />
           </div>
           <p className="text-xs text-[#E8DCB8] font-semibold">
-            Aprovar resposta saudável = Golpe Crítico no Boss · Bloquear armadilha = Escudo Perfeito!
+            Os escudos e aumentos de dano ganhos nos obstáculos do trilho ajudam a derrotar o Boss!
           </p>
         </div>
       ),
-      tip: 'Atenção às respostas armadilha: na batalha com o Boss, o Analisador deve recusá-las antes de o tempo acabar!',
+      tip: 'No teclado podem usar rapidamente as teclas 1, 2, 3 e 4 durante a batalha contra o Boss!',
     },
     {
-      badge: 'Passo 4 de 4 · 20 Níveis e Biomas',
-      title: 'Cada nível traz um novo tema e cenário',
-      icon: <CheckCircle2 size={22} className="text-[#5B8E2D]" />,
+      badge: 'Passo 4 de 4 · 20 Temas & Loja Cosmética',
+      title: 'Gasta pontos na Loja e muda de bioma',
+      icon: <Coins size={20} className="text-[#E5A024]" />,
       description:
-        'De Comunicação e Finanças até Rotina, Família, Tecnologia e Futuro: são 20 Temas completos com 200 desafios reais e Bosses inspirados em cada bioma. Podem jogar no mesmo ecrã ou ligar dois dispositivos via sala online.',
+        'Todos os pontos ganhos nos marcos, obstáculos e Bosses acumulam na carteira da dupla! Passem pela Loja Cosmética no menu para comprar e equipar chapéus, trajes, companheiros e rastos visíveis no mapa.',
       visual: (
         <div className="grid grid-cols-3 gap-2 text-center">
           {[
-            { name: 'Nível 1', theme: 'Comunicação', bg: '#DCECC3' },
-            { name: 'Nível 2', theme: 'Finanças', bg: '#FDE68A' },
-            { name: 'Nível 3+', theme: '18 Novos Mundos', bg: '#E0F2FE' },
+            { name: 'Chapéus', theme: 'Cogumelo & Coroa', bg: '#FDE2E1' },
+            { name: 'Companheiros', theme: 'Raposa & Pirilampo', bg: '#FEF3C7' },
+            { name: '20 Níveis', theme: 'Biomas & Temas', bg: '#DCECC3' },
           ].map((item) => (
             <div
               key={item.name}
@@ -117,12 +129,12 @@ export const TourModal: React.FC<TourModalProps> = ({
               className="p-2.5 rounded-xl border-2 border-[#3B2313]"
             >
               <div className="text-xs font-extrabold text-[#3B2313]">{item.name}</div>
-              <div className="text-[11px] font-bold text-[#492A0F] mt-0.5">{item.theme}</div>
+              <div className="text-[10px] font-bold text-[#492A0F] mt-0.5">{item.theme}</div>
             </div>
           ))}
         </div>
       ),
-      tip: 'Tudo pronto! Podem rever este tour a qualquer altura no menu principal.',
+      tip: 'Tudo pronto! Podem rever este tour ou visitar a Loja a qualquer momento pelo menu.',
     },
   ];
 
