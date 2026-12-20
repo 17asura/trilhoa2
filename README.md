@@ -65,6 +65,7 @@ Um dos jogadores escolhe a sua resposta e o outro tenta adivinhar o que o parcei
 | `npm run dev` | Inicia Express + WebSockets + Vite em modo desenvolvimento na porta `3000`. |
 | `npm run build` | Compila o frontend React/Vite para `dist/`. |
 | `npm start` | Serve a versão compilada (`dist/`), API e WebSockets em produção (`--prod`). |
+| `npm run pm2:start` | Pergunta a porta no terminal (ou aceita `--port <n>`) e arranca o PM2 (`--update-env`). |
 | `npm run typecheck` | Executa `tsc --noEmit` para validar tipos TypeScript. |
 | `npm test` | Corre a suíte de testes automatizados em `tests/app.test.mjs`. |
 
@@ -83,9 +84,37 @@ npm run build
 
 ### 2. Iniciar com PM2
 
+Instala o PM2 globalmente (caso ainda não tenhas):
+
 ```bash
 npm install -g pm2
+```
+
+**Opção A — Escolher a porta interativamente no terminal (recomendado):**
+
+```bash
+npm run pm2:start
+```
+
+O comando pergunta no terminal em que porta queres correr a aplicação (por omissão `3000`) e arranca o PM2 já com `--update-env`. Também podes indicar logo a porta por parâmetro:
+
+```bash
+npm run pm2:start -- --port 4000
+```
+
+**Opção B — Iniciar diretamente com o comando `pm2`:**
+
+```bash
+# Porta por omissão (3000)
 pm2 start ecosystem.config.cjs
+
+# Ou escolhendo outra porta no terminal (ex.: 4000)
+PORT=4000 pm2 start ecosystem.config.cjs --update-env
+```
+
+Guardar arranque automático após iniciar:
+
+```bash
 pm2 save
 pm2 startup
 ```
@@ -100,7 +129,7 @@ pm2 restart trilho-a-2
 
 ### 3. Configurar o Nginx (HTTP + WebSocket `/ws`)
 
-Copia o ficheiro de exemplo `deploy/nginx.conf.example` para `/etc/nginx/sites-available/trilho-a-2` e ajusta `server_name` para o teu domínio:
+Copia o ficheiro de exemplo `deploy/nginx.conf.example` para `/etc/nginx/sites-available/trilho-a-2`, ajusta `server_name` para o teu domínio e, se tiveres escolhido uma porta diferente de `3000` ao iniciar o PM2, atualiza a porta em `proxy_pass http://127.0.0.1:<PORTA>;` (nos blocos `location /ws` e `location /`):
 
 ```bash
 sudo cp deploy/nginx.conf.example /etc/nginx/sites-available/trilho-a-2
@@ -123,6 +152,8 @@ sudo systemctl reload nginx
 ```text
 ├── deploy/
 │   └── nginx.conf.example      # Configuração Nginx com proxy HTTP + WebSocket (/ws)
+├── scripts/
+│   └── pm2-start.mjs           # Arranque PM2 interativo com seleção de porta no terminal
 ├── server/
 │   ├── index.js                # Servidor Express (API, estáticos/Vite, healthcheck)
 │   ├── rooms.js                # Servidor WebSocket de salas multiplayer + heartbeat

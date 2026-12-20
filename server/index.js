@@ -16,8 +16,49 @@ import { attachRoomServer } from './rooms.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
-const PORT = Number(process.env.PORT || 3000);
+const DEFAULT_PORT = 3000;
 const isProd = process.env.NODE_ENV === 'production' || process.argv.includes('--prod');
+
+export function parseValidPort(rawPort) {
+  const trimmed = String(rawPort ?? '').trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Porta inválida "${rawPort}". Usa um número inteiro entre 1 e 65535.`);
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (parsed < 1 || parsed > 65535) {
+    throw new Error(`Porta fora do intervalo permitido "${rawPort}". Usa um valor entre 1 e 65535.`);
+  }
+  return parsed;
+}
+
+export function resolvePort(argv = process.argv, env = process.env, defaultPort = DEFAULT_PORT) {
+  let rawPort;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--port' || arg === '-p') {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('-')) {
+        throw new Error('Falta o número da porta após --port / -p.');
+      }
+      rawPort = next;
+      break;
+    }
+    if (arg.startsWith('--port=')) {
+      rawPort = arg.slice('--port='.length);
+      break;
+    }
+  }
+
+  if (rawPort === undefined && env.PORT !== undefined && String(env.PORT).trim() !== '') {
+    rawPort = String(env.PORT);
+  }
+
+  if (rawPort === undefined || String(rawPort).trim() === '') {
+    return defaultPort;
+  }
+
+  return parseValidPort(rawPort);
+}
 
 function extractToken(req) {
   const header = req.headers.authorization || '';
@@ -27,13 +68,14 @@ function extractToken(req) {
   return '';
 }
 
-export async function createAppServer() {
+export async function createAppServer(options = {}) {
+  const serverPort = options.port ?? resolvePort();
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({ ok: true, port: serverPort });
   });
 
   app.get('/api/network-info', (req, res) => {
@@ -41,7 +83,7 @@ export async function createAppServer() {
     const isLocalRequest =
       !isProd || hostHeader.startsWith('localhost') || hostHeader.startsWith('127.0.0.1');
     if (!isLocalRequest) {
-      res.json({ port: PORT, lanIps: [] });
+      res.json({ port: serverPort, lanIps: [] });
       return;
     }
     const nets = os.networkInterfaces();
@@ -53,7 +95,7 @@ export async function createAppServer() {
         }
       }
     }
-    res.json({ port: PORT, lanIps });
+    res.json({ port: serverPort, lanIps });
   });
 
   app.post('/api/auth/register', (req, res) => {
@@ -141,9 +183,16 @@ export async function createAppServer() {
 
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isDirectRun) {
-  const { server, wss } = await createAppServer();
-  server.listen(PORT, () => {
-    console.log(`Trilho a 2 running at http://localhost:${PORT}`);
+  let listenPort;
+  try {
+    listenPort = resolvePort();
+  } catch (err) {
+    console.error(`[Trilho a 2] ${err.message}`);
+    process.exit(1);
+  }
+  const { server, wss } = await createAppServer({ port: listenPort });
+  server.listen(listenPort, () => {
+    console.log(`Trilho a 2 running at http://localhost:${listenPort}`);
   });
 
   const shutdown = () => {

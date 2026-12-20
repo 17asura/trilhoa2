@@ -3,8 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PassThrough } from 'node:stream';
+import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 import esbuild from 'esbuild';
 import WebSocket from 'ws';
+
+const require = createRequire(import.meta.url);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -218,4 +223,107 @@ test('server API health, auth, and WebSocket room relay work end-to-end', async 
     wss.close();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('server port resolution, ecosystem config, and interactive PM2 port selector work cleanly', async () => {
+  const { resolvePort, parseValidPort, createAppServer } = await import('../server/index.js');
+  const { parseCliArgs, promptForPort, buildPm2Invocation } = await import('../scripts/pm2-start.mjs');
+
+  assert.equal(resolvePort(['node', 'server/index.js'], {}), 3000);
+  assert.equal(resolvePort(['node', 'server/index.js'], { PORT: '4050' }), 4050);
+  assert.equal(resolvePort(['node', 'server/index.js', '--port', '4100'], { PORT: '4050' }), 4100);
+  assert.equal(resolvePort(['node', 'server/index.js', '--port=4200'], {}), 4200);
+  assert.equal(resolvePort(['node', 'server/index.js', '-p', '8080'], {}), 8080);
+
+  assert.throws(() => parseValidPort('abc'));
+  assert.throws(() => parseValidPort('0'));
+  assert.throws(() => parseValidPort('65536'));
+  assert.throws(() => resolvePort(['node', 'server/index.js', '--port'], {}));
+
+  // Verify createAppServer reports custom port via /api/health and /api/network-info
+  const { server, wss } = await createAppServer({ port: 4321 });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const addr = server.address();
+    const health = await (await fetch(`http://127.0.0.1:${addr.port}/api/health`)).json();
+    assert.equal(health.port, 4321);
+    const netInfo = await (await fetch(`http://127.0.0.1:${addr.port}/api/network-info`)).json();
+    assert.equal(netInfo.port, 4321);
+  } finally {
+    wss.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  // Verify ecosystem.config.cjs reads PORT from environment dynamically
+  const ecoPath = require.resolve('../ecosystem.config.cjs');
+  const prevPortEnv = process.env.PORT;
+  try {
+    delete process.env.PORT;
+    delete require.cache[ecoPath];
+    assert.equal(require(ecoPath).apps[0].env.PORT, 3000);
+
+    process.env.PORT = '4567';
+    delete require.cache[ecoPath];
+    assert.equal(require(ecoPath).apps[0].env.PORT, 4567);
+  } finally {
+    if (prevPortEnv === undefined) delete process.env.PORT;
+    else process.env.PORT = prevPortEnv;
+    delete require.cache[ecoPath];
+  }
+
+  // Verify scripts/pm2-start.mjs CLI parsing & prompt helper
+  assert.deepEqual(parseCliArgs(['--port', '4400', '--dry-run']), {
+    port: 4400,
+    noBuild: false,
+    dryRun: true,
+    help: false,
+  });
+  assert.deepEqual(parseCliArgs(['-p', '5001', '--no-build']), {
+    port: 5001,
+    noBuild: true,
+    dryRun: false,
+    help: false,
+  });
+  assert.throws(() => parseCliArgs(['--port', '99999']));
+  assert.deepEqual(buildPm2Invocation(4400), {
+    command: 'pm2',
+    args: ['start', 'ecosystem.config.cjs', '--update-env'],
+    port: 4400,
+  });
+
+  // Simulated interactive prompt: custom port
+  {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const promptPromise = promptForPort({ input, output, defaultPort: 3000 });
+    input.end('4444\n');
+    const chosen = await promptPromise;
+    assert.equal(chosen, 4444);
+  }
+
+  // Simulated interactive prompt: empty Enter keeps default
+  {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const promptPromise = promptForPort({ input, output, defaultPort: 3123 });
+    input.end('\n');
+    const chosen = await promptPromise;
+    assert.equal(chosen, 3123);
+  }
+
+  // Verify real subprocess execution of pm2:start with --dry-run (interactive stdin & CLI flag)
+  const dryPrompt = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'pm2-start.mjs'), '--dry-run'], {
+    input: '4777\n',
+    encoding: 'utf8',
+  });
+  assert.equal(dryPrompt.status, 0);
+  assert.match(dryPrompt.stdout, /PORT=4777 pm2 start ecosystem\.config\.cjs --update-env/);
+
+  const dryFlag = spawnSync(
+    process.execPath,
+    [path.join(ROOT, 'scripts', 'pm2-start.mjs'), '--port', '4888', '--dry-run'],
+    { encoding: 'utf8' }
+  );
+  assert.equal(dryFlag.status, 0);
+  assert.match(dryFlag.stdout, /PORT=4888 pm2 start ecosystem\.config\.cjs --update-env/);
 });
