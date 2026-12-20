@@ -181,7 +181,10 @@ export async function createAppServer(options = {}) {
   return { app, server, wss };
 }
 
-const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isDirectRun =
+  (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) ||
+  process.env.pm_id !== undefined;
+
 if (isDirectRun) {
   let listenPort;
   try {
